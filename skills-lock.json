@@ -1,0 +1,47 @@
+{
+  "skills": {
+    "appllama-app-design-skill": {
+      "commit": "7682d2c38224e35366029dfac57e22d64d17f9f8",
+      "computedHash": "72e277fb3fd2baa1429824132269715feac74ab8cabbf7067a0fb1cddf666ffa",
+      "skillPath": "skills/appllama-app-design-skill/SKILL.md",
+      "source": "Appllama/appllama-skills",
+      "sourceType": "github"
+    },
+    "penpot-build-screen": {
+      "commit": "42546263807873e7fda240d1bf01505fde238b68",
+      "computedHash": "51abcacc8411b49d4e442221a6e758ff091d9ac55d19bc4e929fdeb752f3d129",
+      "skillPath": "skills/penpot-build-screen/SKILL.md",
+      "source": "penpot/penpot-ai-kit",
+      "sourceType": "github"
+    },
+    "penpot-component-factory": {
+      "commit": "42546263807873e7fda240d1bf01505fde238b68",
+      "computedHash": "dcf36f531f4fb442a25e0bebf9b5a788bbf0b59b602b7d002875eff84e6613ce",
+      "skillPath": "skills/penpot-component-factory/SKILL.md",
+      "source": "penpot/penpot-ai-kit",
+      "sourceType": "github"
+    },
+    "penpot-document-handoff": {
+      "commit": "42546263807873e7fda240d1bf01505fde238b68",
+      "computedHash": "b0a20e0feec0b0ffe5dfb451329c923cc70f9bdf1e4289d03bca0fae027aedc3",
+      "skillPath": "skills/penpot-document-handoff/SKILL.md",
+      "source": "penpot/penpot-ai-kit",
+      "sourceType": "github"
+    },
+    "penpot-foundations": {
+      "commit": "42546263807873e7fda240d1bf01505fde238b68",
+      "computedHash": "66bf17052b7a2d8c23718b57752f05d531be9cd1a01a001ccad6d2b810edf9fd",
+      "skillPath": "skills/penpot-foundations/SKILL.md",
+      "source": "penpot/penpot-ai-kit",
+      "sourceType": "github"
+    },
+    "penpot-uiux-design": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "b8a123307ec3fcb06f3a40d1d837ef6687d40b2c47b9123a397aec5addb5c863",
+      "skillPath": "skills/penpot-uiux-design/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
