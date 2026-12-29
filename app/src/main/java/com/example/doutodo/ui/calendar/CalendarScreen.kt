@@ -16,6 +16,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -261,12 +263,13 @@ fun CalendarScreen(state: AppState) {
             animationSpec = tween(Motion.Emphasized, easing = Motion.EaseOutStandard)
         )
     }
-    Box(
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .background(White)
             .onGloballyPositioned { ix.calendarOrigin = it.positionInRoot() }
     ) {
+        val fullWidth = maxWidth
         Column(Modifier.fillMaxSize()) {
             // 顶栏：年月(19 Bold) + 相对日期胶囊(52x28, 顶 9)
             Row(
@@ -310,7 +313,7 @@ fun CalendarScreen(state: AppState) {
                 progress = { expand.value },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 timeline = {
-                    Timeline(state, ix, scroll, placingId = state.placingTaskId, hourPx = hourPx)
+                    Timeline(state, ix, scroll, placingId = state.placingTaskId, hourPx = hourPx, fullWidth = fullWidth, progress = { expand.value })
                 },
                 panel = {
                     AnimatedPanelBox(
@@ -483,7 +486,9 @@ private fun Timeline(
     ix: CalendarIx,
     scroll: ScrollState,
     placingId: String?,
-    hourPx: Float
+    hourPx: Float,
+    fullWidth: Dp,
+    progress: () -> Float
 ) {
     val contentH = HOUR_H * 14
     val lineX = 44.dp
@@ -497,6 +502,7 @@ private fun Timeline(
     Box(
         Modifier
             .fillMaxSize()
+            .clipToBounds()
             .background(White)
             .onGloballyPositioned { coords ->
                 ix.viewport = Rect(coords.positionInRoot(), Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
@@ -505,7 +511,8 @@ private fun Timeline(
         Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
             Box(
                 Modifier
-                    .fillMaxWidth()
+                    .wrapContentWidth(Alignment.Start, unbounded = true)
+                    .requiredWidth(fullWidth)
                     .height(contentH)
                     .then(
                         if (placingId != null) Modifier.pointerInput(placingId, state.selectedDate) {
@@ -570,7 +577,7 @@ private fun Timeline(
                         Modifier
                             .offset(y = (yDp(block.startMin.toFloat()) + 2f).dp)
                             .fillMaxWidth()
-                            .padding(start = blockX, end = 8.dp)
+                            .then(Modifier.animatedBlockBounds(progress, blockX, 8.dp))
                             .height(((block.minutes / 60f * HOUR_H.value) - 4f).coerceAtLeast(2f).dp)
                             .then(if (isMoving) Modifier.graphicsLayer(alpha = 0.35f) else Modifier)
                             .onGloballyPositioned { ix.blockRoots[block.id] = it.positionInRoot() }
@@ -666,7 +673,7 @@ private fun Timeline(
                         Modifier
                             .offset(y = (yDp(tgt.toFloat()) + 2f).dp)
                             .fillMaxWidth()
-                            .padding(start = blockX, end = 8.dp)
+                            .then(Modifier.animatedBlockBounds(progress, blockX, 8.dp))
                             .height(((movingBlock.minutes / 60f * HOUR_H.value) - 4f).coerceAtLeast(2f).dp)
                             .graphicsLayer(alpha = 0.92f)
                     )
@@ -687,8 +694,9 @@ private fun Timeline(
                     val oBottomDp = yDp(origEnd.toFloat()) - 2f
                     Canvas(Modifier.matchParentSize()) {
                         val k = densityScale
+                        val panelPx = 112.dp.toPx() * progress().coerceIn(0f, 1f)
                         val x = blockX.toPx()
-                        val w = size.width - x - 8.dp.toPx()
+                        val w = (size.width - panelPx - x - 8.dp.toPx()).coerceAtLeast(0f)
                         val uTop = uTopDp * k
                         val uBottom = uBottomDp * k
                         val oTop = oTopDp * k
@@ -746,7 +754,10 @@ private fun Timeline(
                         onDragCancel = { ix.resize = null }
                     )
                     ResizeHandle(
-                        modifier = Modifier.align(Alignment.TopEnd).offset(x = (-1).dp, y = (uBottomDp - 7f).dp),
+                        modifier = Modifier.align(Alignment.TopEnd).offset {
+                            val panelPx = 112.dp.toPx() * progress().coerceIn(0f, 1f)
+                            IntOffset(-(1.dp.toPx() + panelPx).roundToInt(), (uBottomDp - 7f).dp.toPx().roundToInt())
+                        },
                         dark = false,
                         onDragStart = { ix.resize = ResizeSel(selBlock.id, origStart, origEnd) },
                         onDragBy = { accumY ->
@@ -793,6 +804,20 @@ private fun Timeline(
                 }
             }
         }
+    }
+}
+
+
+/** 时间块宽度随展开进度从右侧收缩：父容器保持全屏宽布局，仅块自身重新测量 */
+private fun Modifier.animatedBlockBounds(progress: () -> Float, startX: Dp, endGap: Dp): Modifier = this.layout { measurable, constraints ->
+    val s = startX.roundToPx()
+    val e = endGap.roundToPx()
+    val panel = (112.dp.toPx() * progress().coerceIn(0f, 1f)).roundToInt()
+    val innerMax = (constraints.maxWidth - s - e - panel).coerceAtLeast(0)
+    val innerMin = (constraints.minWidth - s - e - panel).coerceAtLeast(0).coerceAtMost(innerMax)
+    val placeable = measurable.measure(constraints.copy(minWidth = innerMin, maxWidth = innerMax))
+    layout(constraints.maxWidth, placeable.height) {
+        placeable.placeRelative(s, 0)
     }
 }
 

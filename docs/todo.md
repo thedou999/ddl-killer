@@ -65,6 +65,11 @@
   - 第 0 步 release 对比（Pixel_8 模拟器，同 8 次展开/收起）：release 项目页 268 帧 janky 8（2.99%，p90 32ms/p95 34ms，Slow UI 3 / Slow draw 8）；日历页 274 帧 janky 15（5.47%，p90 31ms/p95 32ms，Slow UI 2 / Slow draw 15）。对比 debug（11.58% / 9.74%）主要慢绘制压力在模拟器+debug 被放大；release 下项目页已较好，日历页仍有 5.5% 掉帧需继续优化
   - release 构建修复：`optimization { packageScope = ... }` 触发 R8 IllegalAccessError（kotlin.collections 部分混淆导致启动崩溃），移除 packageScope 保留 `optimization { enable = true }` 后正常；AndroidManifest 添加 `<profileable android:shell="true"/>` 以便对 release 运行 gfxinfo/Perfetto
 
+- [x] **日历页展开/收起布局解耦（第一步）**
+  - Timeline 内容盒改为固定 `fullWidth`（`wrapContentWidth(Start, unbounded)+requiredWidth`），滚动容器/网格 Canvas/时间标签/背景约束不再随面板宽度变化；根仍按 tlW 测量并 `clipToBounds`，指针命中区与 ix.viewport（含拖拽放置计算）保持不变
+  - 仅时间块宽度通过 `Modifier.animatedBlockBounds`（布局阶段读 progress）从右侧收缩（左缘固定 44dp，右留 8dp）；移动预览块同步；选中框 Canvas 宽度与右下拉伸柄位置按进度减去面板宽；update 手机端复测：release 日历页 janky 15/274 (5.47%) → 8/272 (2.94%)（另一轮 13/273 4.76%，仍有波动），Slow UI 2→1、Slow draw 15→8
+  - 期间排查修复：`requiredWidth` 默认居中溢出导致内容整体左移（改 wrapContentWidth(Start)）；模拟器 System UI ANR 弹窗会吞掉输入/污染测量需先点 Wait
+
 ## 稍后做
 
 - [x] **1. 补 Penpot 关键状态板（已完成）**
