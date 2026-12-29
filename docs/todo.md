@@ -62,6 +62,9 @@
   - 实测（debug + Pixel_8 模拟器，8 次展开/收起）：项目页 259 帧 janky 30（11.58%，p50 16ms/p90 32ms/p95 65ms，Slow UI 5 / Slow draw 26）；日历页 267 帧 janky 26（9.74%，p50 16/p90 32/p95 48，Slow UI 19 / Slow draw 25）；功能回归：拖任务入暂存、展开/收起显示正常；需 release/真机对比
   - 剩余主要开销：LookaheadScope 双趟测量、列宽/时间轴宽每帧变化导致文本/卡片/整列时间轴重排、debug 构建与模拟器放大；待 release/Perfetto 实测后再决定是否做拖拽期才启用 LookaheadScope 或其它布局优化
 
+  - 第 0 步 release 对比（Pixel_8 模拟器，同 8 次展开/收起）：release 项目页 268 帧 janky 8（2.99%，p90 32ms/p95 34ms，Slow UI 3 / Slow draw 8）；日历页 274 帧 janky 15（5.47%，p90 31ms/p95 32ms，Slow UI 2 / Slow draw 15）。对比 debug（11.58% / 9.74%）主要慢绘制压力在模拟器+debug 被放大；release 下项目页已较好，日历页仍有 5.5% 掉帧需继续优化
+  - release 构建修复：`optimization { packageScope = ... }` 触发 R8 IllegalAccessError（kotlin.collections 部分混淆导致启动崩溃），移除 packageScope 保留 `optimization { enable = true }` 后正常；AndroidManifest 添加 `<profileable android:shell="true"/>` 以便对 release 运行 gfxinfo/Perfetto
+
 ## 稍后做
 
 - [x] **1. 补 Penpot 关键状态板（已完成）**
