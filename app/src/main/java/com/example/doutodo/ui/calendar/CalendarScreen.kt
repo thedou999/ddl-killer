@@ -105,7 +105,6 @@ import com.example.doutodo.ui.theme.InkTime
 import com.example.doutodo.ui.theme.StagingDeep
 import com.example.doutodo.ui.theme.StagingTint
 import com.example.doutodo.ui.theme.SurfaceSelected
-import com.example.doutodo.ui.theme.SurfaceSoft
 import com.example.doutodo.ui.theme.SurfaceSubtle
 import com.example.doutodo.ui.theme.Tx
 import com.example.doutodo.ui.theme.White
@@ -642,7 +641,7 @@ private fun Timeline(
                     Modifier
                         .fillMaxSize()
                         .padding(start = lineX)
-                        .background(SurfaceSoft)
+                        .background(White)
                 )
                 // 网格 / 轴线（完整 24 小时；只绘制，不承载文字缩放）
                 Canvas(Modifier.fillMaxSize()) {
@@ -1099,7 +1098,7 @@ private fun TimelinePinchPreview(
 
         // 背景（轴线右侧浅灰）
         drawRect(
-            SurfaceSoft,
+            White,
             topLeft = Offset(lineX, 0f),
             size = Size((size.width - lineX).coerceAtLeast(0f), size.height),
         )
