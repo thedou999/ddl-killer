@@ -249,7 +249,6 @@ fun CalBlockView(block: CalBlock, modifier: Modifier = Modifier) {
     Box(
         modifier
             .background(bg, RoundedCornerShape(12.dp))
-            .then(if (block.done) Modifier.alpha(0.55f) else Modifier)
             .padding(start = 12.dp, end = 8.dp)
     ) {
         val range = formatRange(block.startMin, block.minutes)

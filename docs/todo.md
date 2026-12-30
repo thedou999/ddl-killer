@@ -2,6 +2,20 @@
 
 > 依据关系：`docs/spec-v1.md`（产品需求）与 Penpot 定稿（设计实现）共同构成依据，两者必须保持对齐；第一轮设计后的变化已回写 spec，发现漂移时同步修订，不以任一方旧版本压过另一方。
 
+## 本轮状态机收口与产品决定（2026-12-30）
+
+- [x] **低风险状态机抽象：FLOW / Shell 状态机（`ui/flow/FlowController`）**
+  - 新增 `FlowPhase`：`Idle / Dragging(startProgress, wasExpanded) / Settling(target, reopenExpanded)`；统一持有 `flow / dragProgress / navTab / ballExpanded / 会话 token / settleJob`
+  - `FlowMotion.begin/end` 成对收进控制器（拖动阶段 begin→endDrag/ cancel 结束；落页动画在 settleJob 内 begin/finally end；底栏切页同理）
+  - `MainActivity` 只保留指针事件采集与 `FlowController` 调用；移除局部 `flow/dragProgress/navTab/FlowMotion` 手动配对、`switchTo/animateFlowTo`
+  - 取消安全：settleJob 取消用 session token 防止旧落页回调覆盖新会话；`cancelDrag` 回滚拖进度并恢复展开态；拖拽中忽略底栏切页；展开态拖动仍为收回→落页→重展
+  - 单测：`FlowControllerTest`（拖动状态与取消回滚、拖拽中 nav 忽略、点击切换展开）；`FlowModelTest` 保留
+- [x] **块交互按产品决定调整**
+  - 去掉块短按切换完成态：短按无反应；长按预选/移动/拉伸保留；`CalBlockView` 不再按 `done` 变淡（完成态设计暂缓，模型字段保留待将来）
+  - 记录产品决定：块暂不直接编辑、暂不做完成态；长度靠长按拉伸/移动；删除方向为拖到番茄球（待实现）；平滑捏合缩放时间轴列为 P1
+  - 同步 `docs/spec-v1.md` R-C6/R-C7/R-C8/D-24
+- [ ] P1 待做：平滑捏合缩放时间轴 + 升桶（建议手势中用图层 scaleY 变换，落手吸附后提交新小时高，避免逐帧重组）、拖块到番茄删除、reduce motion / a11y 补全
+
 ## 本轮 bug 修复与架构收口（2026-12-30）
 
 - [x] 日历放置不变量统一：45 分钟任务不能再塞进 30 分钟空档

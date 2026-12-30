@@ -6,16 +6,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.clip
@@ -24,7 +18,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.IntOffset
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.animation.core.spring
@@ -49,7 +42,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -66,7 +58,6 @@ import com.example.doutodo.ui.ball.TomatoBall
 import com.example.doutodo.ui.calendar.CalendarIx
 import com.example.doutodo.ui.calendar.CalendarScreen
 import com.example.doutodo.ui.projects.ProjectsScreen
-import com.example.doutodo.ui.motion.FlowMotion
 import com.example.doutodo.ui.theme.BorderDefault
 import com.example.doutodo.ui.theme.DouTodoTheme
 import com.example.doutodo.ui.theme.GreyFaint
@@ -74,8 +65,8 @@ import com.example.doutodo.ui.theme.Ink
 import com.example.doutodo.ui.theme.Motion
 import com.example.doutodo.ui.theme.Tx
 import com.example.doutodo.ui.theme.White
+import com.example.doutodo.ui.flow.FlowController
 import com.example.doutodo.ui.flow.FlowModel
-import kotlinx.coroutines.flow.distinctUntilChanged
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
@@ -110,45 +101,14 @@ fun DouTodoShell(state: AppState) {
     val projectsScroll = rememberScrollState()
     val scope = rememberCoroutineScope()
 
-    // 页面流进度：0 = 项目页(右)，1 = 日历页(左)；只在布局/图层/绘制阶段读取
-    val flow = remember { Animatable(if (state.tab == Tab.Calendar) 1f else 0f, Float.VectorConverter) }
-    // >=0 表示球拖动中（直接跟手），-1 表示使用 flow 动画值；仅图层/placement/draw 读取
-    var dragProgress by remember { mutableFloatStateOf(-1f) }
-    // 底栏选中态：拖动/切页动画跨过 0.5 时随视觉页面切换，不必等松手再跳变
-    var navTab by remember { mutableStateOf(state.tab) }
-    LaunchedEffect(Unit) {
-        snapshotFlow {
-            val p = if (dragProgress >= 0f) dragProgress else flow.value
-            FlowModel.tabForProgress(p)
-        }.distinctUntilChanged().collect { navTab = it }
-    }
+    // FLOW/Shell 状态机：统一 tab / 进度 / 拖动 / 底栏视觉选中 / 展开态恢复 / FlowMotion 配对
+    val flowCtrl = remember(scope, state) { FlowController(scope, state) }
 
     val density = LocalDensity.current
     val flingThresholdPxPerSec = with(density) { FlowModel.FlingThresholdDpPerSec.dp.toPx() }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(White)) {
         val widthPx = with(LocalDensity.current) { maxWidth.toPx() }
-
-        fun animateFlowTo(target: Tab) {
-            FlowMotion.begin()
-            scope.launch {
-                try {
-                    flow.animateTo(
-                        targetValue = if (target == Tab.Calendar) 1f else 0f,
-                        animationSpec = tween(Motion.Emphasized, easing = Motion.EaseOutStandard)
-                    )
-                } finally {
-                    FlowMotion.end()
-                }
-            }
-        }
-
-        fun switchTo(target: Tab) {
-            if (state.tab == target) return
-            state.tab = target
-            state.ballExpanded = false
-            animateFlowTo(target)
-        }
 
         Column(Modifier.fillMaxSize()) {
             // 双页常驻：项目页在左、日历页在右，以图层平移切换（不改布局/不重组页面）
@@ -159,7 +119,7 @@ fun DouTodoShell(state: AppState) {
                     Modifier.fillMaxSize()
                         .then(if (!showCalendar) Modifier.clearAndSetSemantics {} else Modifier)
                         .graphicsLayer {
-                            val p = if (dragProgress >= 0f) dragProgress else flow.value
+                            val p = flowCtrl.progress()
                             translationX = -size.width * (1f - p)
                             alpha = if (p <= 0f) 0f else 1f
                         }
@@ -168,7 +128,7 @@ fun DouTodoShell(state: AppState) {
                     Modifier.fillMaxSize()
                         .then(if (showCalendar) Modifier.clearAndSetSemantics {} else Modifier)
                         .graphicsLayer {
-                            val p = if (dragProgress >= 0f) dragProgress else flow.value
+                            val p = flowCtrl.progress()
                             translationX = size.width * p
                             alpha = if (p >= 1f) 0f else 1f
                         }
@@ -188,13 +148,13 @@ fun DouTodoShell(state: AppState) {
             // 视觉球：位置/注视随 flow 进度移动、缩放；只读图层/placement/draw 阶段状态
             TomatoBall(
                 gazeX = {
-                    val p = if (dragProgress >= 0f) dragProgress else flow.value
+                    val p = flowCtrl.progress()
                     36f - 72f * p // 项目页看右 +36 → 中央 0 → 日历页看左 -36
                 },
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .offset {
-                        val p = if (dragProgress >= 0f) dragProgress else flow.value
+                        val p = flowCtrl.progress()
                         IntOffset(
                             x = (widthPx * p - 80.dp.toPx()).roundToInt(),
                             y = (23.dp - navInset).toPx().roundToInt()
@@ -221,9 +181,6 @@ fun DouTodoShell(state: AppState) {
                     .clip(CircleShape)
                     // 以宽度为 key（不跟随 ballExpanded / tab 重启）；展开态横拖不会取消手势
                     .pointerInput(widthPx) {
-                        var dragBegan = false
-                        // 展开态开始横拖：暂存区先随收拢动画收回番茄，落页后再从新页番茄角落展开
-                        var reopenAfterSettle = false
                         try {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -232,42 +189,20 @@ fun DouTodoShell(state: AppState) {
                                 velocityTracker.addPosition(down.uptimeMillis, down.position)
                                 var dragging = false
                                 var moved = false
-                                var startP = 0f
                                 while (true) {
                                     val ev = awaitPointerEvent()
                                     val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                                     velocityTracker.addPosition(ch.uptimeMillis, ch.position)
                                     if (!ch.pressed) {
                                         if (dragging) {
-                                            val upDx = ch.position.x - down.position.x
-                                            val finalP = FlowModel.progressForDrag(startP, upDx, widthPx)
-                                            val target = FlowModel.resolveTarget(
-                                                startProgress = startP,
-                                                dxPx = upDx,
+                                            flowCtrl.endDrag(
+                                                upDxPx = ch.position.x - down.position.x,
                                                 widthPx = widthPx,
                                                 velocityXpxPerSec = velocityTracker.calculateVelocity().x,
                                                 flingThresholdPxPerSec = flingThresholdPxPerSec,
                                             )
-                                            val reopen = reopenAfterSettle
-                                            reopenAfterSettle = false
-                                            dragBegan = false
-                                            scope.launch {
-                                                try {
-                                                    flow.snapTo(finalP)
-                                                    dragProgress = -1f
-                                                    state.tab = target
-                                                    flow.animateTo(
-                                                        targetValue = if (target == Tab.Calendar) 1f else 0f,
-                                                        animationSpec = tween(Motion.Emphasized, easing = Motion.EaseOutStandard)
-                                                    )
-                                                } finally {
-                                                    FlowMotion.end()
-                                                }
-                                                // 落页后恢复展开态：面板从目标页番茄球角落重新长出来
-                                                if (reopen) state.ballExpanded = true
-                                            }
                                         } else if (!moved) {
-                                            state.ballExpanded = !state.ballExpanded
+                                            flowCtrl.onBallTap()
                                         }
                                         ch.consume()
                                         break
@@ -277,30 +212,16 @@ fun DouTodoShell(state: AppState) {
                                         if (abs(dx) > slop) {
                                             moved = true
                                             dragging = true
-                                            startP = flow.value
-                                            dragProgress = startP
-                                            dragBegan = true
-                                            FlowMotion.begin()
-                                            if (state.ballExpanded) {
-                                                reopenAfterSettle = true
-                                                state.ballExpanded = false
-                                            }
-                                            scope.launch { flow.stop() }
+                                            flowCtrl.beginDrag(flowCtrl.progress())
                                         }
                                     } else {
                                         ch.consume()
-                                        dragProgress = FlowModel.progressForDrag(startP, dx, widthPx)
+                                        flowCtrl.updateDrag(dx, widthPx)
                                     }
                                 }
                             }
                         } finally {
-                            if (dragBegan) {
-                                FlowMotion.end()
-                                if (reopenAfterSettle) {
-                                    reopenAfterSettle = false
-                                    state.ballExpanded = true
-                                }
-                            }
+                            flowCtrl.cancelDrag()
                         }
                     }
             )
@@ -315,8 +236,8 @@ fun DouTodoShell(state: AppState) {
         ) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(BorderDefault))
             Row(Modifier.fillMaxWidth().height(56.dp)) {
-                NavItem("日历", navTab == Tab.Calendar, Modifier.weight(1f)) { switchTo(Tab.Calendar) }
-                NavItem("项目", navTab == Tab.Projects, Modifier.weight(1f)) { switchTo(Tab.Projects) }
+                NavItem("日历", flowCtrl.navTab == Tab.Calendar, Modifier.weight(1f)) { flowCtrl.onNavClick(Tab.Calendar) }
+                NavItem("项目", flowCtrl.navTab == Tab.Projects, Modifier.weight(1f)) { flowCtrl.onNavClick(Tab.Projects) }
             }
         }
     }

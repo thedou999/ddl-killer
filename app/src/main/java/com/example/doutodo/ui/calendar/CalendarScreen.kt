@@ -523,35 +523,19 @@ private fun Timeline(
                                 if (placingId != null) return@pointerInput
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = false)
-                                    var earlyRelease = false
-                                    var movedBefore = false
                                     val phase = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                                         while (true) {
                                             val event = awaitPointerEvent()
                                             val ch = event.changes.firstOrNull { it.id == down.id }
-                                            if (ch == null || !ch.pressed) {
-                                                earlyRelease = true
-                                                return@withTimeoutOrNull true
-                                            }
+                                            if (ch == null || !ch.pressed) return@withTimeoutOrNull true
                                             if ((ch.position - down.position).getDistance() > viewConfiguration.touchSlop) {
-                                                movedBefore = true
                                                 return@withTimeoutOrNull true
                                             }
                                         }
                                         @Suppress("UNREACHABLE_CODE") true
                                     }
-                                    if (phase != null) {
-                                        if (earlyRelease) {
-                                            ix.selectedBlockId = null
-                                            val idx = state.blocks.indexOfFirst { it.id == block.id }
-                                            if (idx >= 0) {
-                                                state.blocks[idx] = state.blocks[idx].copy(done = !state.blocks[idx].done)
-                                                state.commit()
-                                            }
-                                        }
-                                        // movedBefore：让时间轴滚动接管
-                                        return@awaitEachGesture
-                                    }
+                                    // 暂不设计块完成态/点按编辑：短按无反应；位移超过 slop 交给时间轴滚动；长按进入预选/移动
+                                    if (phase != null) return@awaitEachGesture
                                     // 长按：静止松开 = 预选（出框与手柄）；移动 = 拖动换位
                                     ix.selectedBlockId = block.id
                                     ix.moveBlockId = block.id
