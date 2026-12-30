@@ -103,13 +103,17 @@ class CalendarIx {
     var moveTargetStart by mutableStateOf<Int?>(null)
     var resize by mutableStateOf<ResizeSel?>(null)
 
-    // 时间轴缩放：zoom 在捏合过程中连续变化，只被布局/绘制/placement 阶段读取（不触发重组）；
+    // 时间轴缩放：zoom 为已提交布局缩放；捏合期间只更新 previewZoom/previewScrollPx 供预览 Canvas 绘制（不触发布局/重组）；
     // bucketZoom 仅在松手时更新，驱动一次文字桶样式重组。
     var zoom by mutableFloatStateOf(MIN_ZOOM)
     var bucketZoom by mutableFloatStateOf(MIN_ZOOM)
+    var previewZoom by mutableFloatStateOf(MIN_ZOOM)
+    var previewScrollPx by mutableFloatStateOf(0f)
+    /** 捏合预览覆盖层是否显示（仅在捏合开始/结束切换，驱动一次重组） */
+    var pinchPreviewActive by mutableStateOf(false)
     /** 双指捏合进行中（手势互斥标记，非 Snapshot 状态） */
     var pinching: Boolean = false
-    /** 缩放过程中等待内容重新布局完成，再应用的滚动位置（px） */
+    /** 缩放提交后等待内容重新布局完成，再应用的滚动位置（px） */
     var pendingZoomScrollPx: Float? = null
 }
 

@@ -28,6 +28,11 @@
   - `bucketZoom` 仅松手时更新 → 只触发一次重组切换升桶样式（`blockBucket` 用有效分钟 minutes×zoom，阈值 30/45/60）
   - 捏合焦点保持：`pinchScrollTargetPx` 纯函数 + `pendingZoomScrollPx` 在内容重新布局后修正滚动；捏合开始清理选中/移动/拉伸态并互斥长按
   - 测试：`CalendarModelTest` 改为 24h/视口 14↔5h 映射/焦点滚动换算；`ShellUiTest` 以 8:00 标签为焦点 pinch，验证 15m 块升桶显示 `08:00 – 08:15` 且轴标签 bounds 高度不变；实测 0:00–23:00 标签可滚动显示全部 24h
+- [x] **捏合缩放卡顿修复（2026-12-30）**
+  - 根因：上一版每个捏合 pointer 事件都更新 `ix.zoom`，触发内容高度/块高度/标签位置/滚动补偿的连续布局与重新测量（每帧整棵时间轴 re-layout + ScrollState 跳动）
+  - 修复：捏合中冻结真实内容树（`graphicsLayer alpha=0`），不更新布局缩放/不更新 ScrollState/不触发重组；新增 `TimelinePinchPreview` 纯绘制 Canvas 覆盖层——读取 `previewZoom/previewScrollPx` 只重绘网格/刻度标签/任务块背景与文字/现在线；小时标签与块文字使用预测量 `TextLayoutResult`（字号固定、不缩放），几何按预览缩放实时计算
+  - 松手时才提交 `zoom/bucketZoom` 与 `pendingZoomScrollPx`：内容一次重排，布局与滚动就绪后再撤预览，避免闪跳；预览期间只在开始/结束各一次组合切换
+  - 现有 `CalendarModelTest`/`ShellUiTest`（pinch + 升桶 + 轴标签高度不变）通过
 - [ ] P1 待做：拖块到番茄删除、reduce motion / a11y 补全
 
 ## 本轮 bug 修复与架构收口（2026-12-30）

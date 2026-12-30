@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -66,7 +67,10 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,10 +81,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.unit.sp
+import com.example.doutodo.data.CalBlock
 import com.example.doutodo.data.TaskItem
 import com.example.doutodo.ui.AppState
 import com.example.doutodo.ui.ball.StagingContent
 import com.example.doutodo.ui.components.CalBlockView
+import com.example.doutodo.ui.components.formatRange
 import com.example.doutodo.ui.motion.AnimatedPanelBox
 import com.example.doutodo.ui.motion.FlowMotion
 import com.example.doutodo.ui.motion.PageGeometry
@@ -483,7 +489,11 @@ private fun Timeline(
                             val startCentroidY = (p1.y + p2.y) / 2f
                             var prevDistance = (p2 - p1).getDistance().coerceAtLeast(1f)
                             ix.pinching = true
+                            ix.previewZoom = startZoom
+                            ix.previewScrollPx = startScroll
+                            ix.pinchPreviewActive = true
                             event.changes.forEach { if (it.pressed) it.consume() }
+                            var committed = false
                             try {
                                 var ended = false
                                 while (!ended) {
@@ -499,23 +509,36 @@ private fun Timeline(
                                         val centroidY = (a.position.y + b.position.y) / 2f
                                         if (nextZoom != currentZoom) {
                                             currentZoom = nextZoom
-                                            // 连续更新几何缩放（布局阶段读取）；滚动位置保持焦点内容点不动
-                                            ix.pendingZoomScrollPx = pinchScrollTargetPx(
+                                            val vh = ix.viewport.height
+                                            val maxScroll = (timelineContentHeightPx(vh, currentZoom) - vh).coerceAtLeast(0f)
+                                            ix.previewScrollPx = pinchScrollTargetPx(
                                                 startScrollPx = startScroll,
                                                 startFocusY = startCentroidY,
                                                 startZoom = startZoom,
                                                 currentZoom = currentZoom,
                                                 currentCentroidY = centroidY,
-                                            )
-                                            ix.zoom = currentZoom
+                                            ).coerceIn(0f, maxScroll)
+                                            ix.previewZoom = currentZoom
                                         }
                                         ev.changes.forEach { if (it.pressed) it.consume() }
                                     }
                                 }
+                                if (currentZoom != startZoom) {
+                                    // 松手提交一次：布局切到新缩放，保留预览直到布局+滚动补偿完成，避免闪跳
+                                    ix.pendingZoomScrollPx = ix.previewScrollPx
+                                    ix.zoom = currentZoom
+                                    ix.bucketZoom = currentZoom
+                                    committed = true
+                                } else {
+                                    ix.pinchPreviewActive = false
+                                    committed = true
+                                }
                             } finally {
                                 ix.pinching = false
-                                // 松手时提交桶样式（一次重组），几何缩放已经实时生效
-                                ix.bucketZoom = ix.zoom
+                                if (!committed) {
+                                    ix.pinchPreviewActive = false
+                                    ix.pendingZoomScrollPx = null
+                                }
                             }
                             break
                         }
@@ -528,12 +551,30 @@ private fun Timeline(
         fun yPxNow(min: Float): Float = (min - WINDOW_START) / 60f * hourPxNow()
         // 仅在组合阶段使用：手势/选中期间缩放不变，桶样式也只随松手提交更新
         val bucketZoom = ix.bucketZoom
+        val pinchActive = ix.pinchPreviewActive
         val fourDpPx = with(density) { 4.dp.toPx() }
         val twoDpPx = with(density) { 2.dp.toPx() }
         val overlayHourDp = hourHeightPx(viewportHeightPx, bucketZoom) / densityScale
         fun yOverlayDp(min: Float): Float = (min - WINDOW_START) / 60f * overlayHourDp
 
-        Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
+        // 轴标签预测量（只在组合/密度变化时一次），捏合预览直接复用，字号固定不缩放
+        val textMeasurer = rememberTextMeasurer()
+        val labelWidthPx = with(density) { 37.dp.roundToPx() }
+        val hourLabelLayouts = remember(textMeasurer, density, labelWidthPx) {
+            (0..23).map { h ->
+                textMeasurer.measure(
+                    text = "$h:00",
+                    style = Tx.AxisLabel.copy(color = GreyMid, textAlign = TextAlign.End),
+                    maxLines = 1,
+                    constraints = Constraints(minWidth = labelWidthPx, maxWidth = labelWidthPx),
+                )
+            }
+        }
+
+        Column(
+            Modifier.fillMaxSize().verticalScroll(scroll)
+                .graphicsLayer { alpha = if (ix.pinchPreviewActive) 0f else 1f }
+        ) {
             Box(
                 Modifier
                     .wrapContentWidth(Alignment.Start, unbounded = true)
@@ -545,6 +586,8 @@ private fun Timeline(
                             ix.pendingZoomScrollPx = null
                             scope.launch {
                                 scroll.scrollTo(pending.roundToInt().coerceIn(0, scroll.maxValue))
+                                // 新布局与滚动位置都就绪后再撤掉捏合预览，避免闪跳
+                                if (!ix.pinching && ix.pinchPreviewActive) ix.pinchPreviewActive = false
                             }
                         }
                     }
@@ -857,9 +900,214 @@ private fun Timeline(
                 }
             }
         }
+        if (pinchActive) {
+            TimelinePinchPreview(
+                state = state,
+                ix = ix,
+                viewportHeightPx = viewportHeightPx,
+                contentWidthPx = with(density) { fullWidth.toPx() },
+                blockLeftPx = with(density) { blockX.toPx() },
+                labelWidthPx = labelWidthPx,
+                hourLabelLayouts = hourLabelLayouts,
+                progress = progress,
+            )
+        }
     }
 }
 
+
+private data class PinchBlockTexts(
+    val block: CalBlock,
+    val bucket: BlockBucket,
+    val title: TextLayoutResult,
+    val time: TextLayoutResult?,
+)
+
+/**
+ * 捏合过程中的纯绘制预览：内容树在捏合期间完全冻结（不重组/不重新布局/不改 ScrollState），
+ * 只按 previewZoom/previewScrollPx 在 Canvas 上重绘网格、轴标签、任务块与现在线；
+ * 文字均使用预测量好的布局结果、字号不变，只有块位置/高度与刻度间距随缩放变化。
+ */
+@Composable
+private fun TimelinePinchPreview(
+    state: AppState,
+    ix: CalendarIx,
+    viewportHeightPx: Float,
+    contentWidthPx: Float,
+    blockLeftPx: Float,
+    labelWidthPx: Int,
+    hourLabelLayouts: List<TextLayoutResult>,
+    progress: () -> Float,
+) {
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val blocks = state.blocksOn(state.selectedDate)
+    val bucketZoom = ix.bucketZoom
+    val maxTextWidthPx = (contentWidthPx - blockLeftPx - with(density) { 20.dp.toPx() }).roundToInt().coerceAtLeast(1)
+    val blockTexts = remember(blocks, bucketZoom, textMeasurer, density, maxTextWidthPx) {
+        blocks.map { b ->
+            val bucket = blockBucket(b.minutes, bucketZoom)
+            val range = formatRange(b.startMin, b.minutes)
+            val constraints = Constraints(maxWidth = maxTextWidthPx)
+            val title: TextLayoutResult
+            val time: TextLayoutResult?
+            when (bucket) {
+                BlockBucket.M15 -> {
+                    title = textMeasurer.measure(
+                        b.title, Tx.Block15Title.copy(color = InkSoft),
+                        softWrap = false, maxLines = 1, constraints = constraints,
+                    )
+                    time = null
+                }
+                BlockBucket.M30 -> {
+                    title = textMeasurer.measure(
+                        b.title, Tx.Block30.copy(color = InkSoft),
+                        softWrap = false, maxLines = 1, constraints = constraints,
+                    )
+                    time = textMeasurer.measure(
+                        range, Tx.Block30Time.copy(color = InkTime),
+                        softWrap = false, maxLines = 1, constraints = constraints,
+                    )
+                }
+                BlockBucket.M45 -> {
+                    title = textMeasurer.measure(
+                        b.title, Tx.Block45Title.copy(color = InkSoft),
+                        softWrap = false, maxLines = 1, constraints = constraints,
+                    )
+                    time = textMeasurer.measure(
+                        range, Tx.Block45Time.copy(color = InkTime),
+                        softWrap = false, maxLines = 1, constraints = constraints,
+                    )
+                }
+                BlockBucket.H60 -> {
+                    title = textMeasurer.measure(
+                        b.title, Tx.BlockTitle.copy(color = InkSoft),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, constraints = constraints,
+                    )
+                    time = textMeasurer.measure(
+                        range, Tx.BlockTime.copy(color = InkTime),
+                        maxLines = 1, constraints = constraints,
+                    )
+                }
+            }
+            PinchBlockTexts(b, bucket, title, time)
+        }
+    }
+    val now = if (state.selectedDate == LocalDate.now()) LocalTime.now() else null
+    val nowMin = now?.let { it.hour * 60 + it.minute }
+    val nowLabel = remember(textMeasurer, nowMin) {
+        if (now != null && nowMin != null) {
+            textMeasurer.measure(
+                "%02d:%02d".format(now.hour, now.minute),
+                Tx.NowLabel.copy(color = Ink, textAlign = TextAlign.End),
+                maxLines = 1,
+                constraints = Constraints(minWidth = labelWidthPx, maxWidth = labelWidthPx),
+            )
+        } else null
+    }
+
+    Canvas(Modifier.fillMaxSize()) {
+        val zoom = ix.previewZoom
+        val hourPx = hourHeightPx(viewportHeightPx, zoom)
+        val contentH = timelineContentHeightPx(viewportHeightPx, zoom)
+        val scrollPx = ix.previewScrollPx.coerceIn(0f, (contentH - size.height).coerceAtLeast(0f))
+        val lineX = 44.dp.toPx()
+        val padH = 12.dp.toPx()
+        val padEnd = 8.dp.toPx()
+
+        // 背景（轴线右侧浅灰）
+        drawRect(
+            SurfaceSoft,
+            topLeft = Offset(lineX, 0f),
+            size = Size((size.width - lineX).coerceAtLeast(0f), size.height),
+        )
+        // 网格与半格线
+        val stroke1 = 1.dp.toPx()
+        drawLine(BorderDefault, Offset(lineX, 0f), Offset(lineX, size.height), strokeWidth = stroke1)
+        for (h in 0..24) {
+            val y = h * hourPx - scrollPx
+            drawLine(BorderDefault, Offset(lineX, y), Offset(size.width, y), strokeWidth = stroke1)
+            if (h < 24) {
+                val hy = y + hourPx / 2f
+                drawLine(HALF_LINE, Offset(lineX, hy), Offset(size.width, hy), strokeWidth = stroke1)
+            }
+        }
+        // 刻度标签（固定布局结果，只改位置）
+        for (h in 0..23) {
+            val rawY = if (h == 0) 2.dp.toPx() else h * hourPx - 6.75f * density.density
+            val y = rawY - scrollPx
+            if (y > -100f && y < size.height + 100f) {
+                drawText(hourLabelLayouts[h], color = GreyMid, topLeft = Offset(0f, y))
+            }
+        }
+        // 任务块：几何按当前预览缩放，文字用固定字号布局结果
+        val blockRight = contentWidthPx - padEnd - PanelSpec.Width.toPx() * progress().coerceIn(0f, 1f)
+        val blockW = (blockRight - blockLeftPx).coerceAtLeast(0f)
+        val radius = 12.dp.toPx()
+        for (row in blockTexts) {
+            val b = row.block
+            val top = b.startMin / 60f * hourPx - scrollPx + 2.dp.toPx()
+            val h = (b.minutes / 60f * hourPx - 4.dp.toPx()).coerceAtLeast(2.dp.toPx())
+            if (top > size.height || top + h < 0f) continue
+            drawRoundRect(
+                color = taskColor(b.colorIdx),
+                topLeft = Offset(blockLeftPx, top),
+                size = Size(blockW, h),
+                cornerRadius = CornerRadius(radius, radius),
+            )
+            val textX = blockLeftPx + padH
+            when (row.bucket) {
+                BlockBucket.M15 -> drawText(row.title, color = InkSoft, topLeft = Offset(textX, top))
+                BlockBucket.M30 -> {
+                    drawText(row.title, color = InkSoft, topLeft = Offset(textX, top + 2.dp.toPx()))
+                    row.time?.let {
+                        drawText(
+                            it, color = InkTime,
+                            topLeft = Offset(textX + row.title.size.width + 12.dp.toPx(), top + 2.dp.toPx()),
+                        )
+                    }
+                }
+                BlockBucket.M45 -> {
+                    val time = row.time
+                    val rowTop = top + 5.dp.toPx()
+                    if (time != null) {
+                        val rowH = maxOf(row.title.size.height, time.size.height).toFloat()
+                        drawText(
+                            row.title, color = InkSoft,
+                            topLeft = Offset(textX, rowTop + (rowH - row.title.size.height) / 2f),
+                        )
+                        drawText(
+                            time, color = InkTime,
+                            topLeft = Offset(
+                                textX + row.title.size.width + 10.dp.toPx(),
+                                rowTop + (rowH - time.size.height) / 2f,
+                            ),
+                        )
+                    } else {
+                        drawText(row.title, color = InkSoft, topLeft = Offset(textX, rowTop))
+                    }
+                }
+                BlockBucket.H60 -> {
+                    val titleTop = top + 5.dp.toPx()
+                    drawText(row.title, color = InkSoft, topLeft = Offset(textX, titleTop))
+                    row.time?.let {
+                        drawText(
+                            it, color = InkTime,
+                            topLeft = Offset(textX, titleTop + row.title.size.height),
+                        )
+                    }
+                }
+            }
+        }
+        // 现在线/标签
+        if (nowMin != null && nowMin in WINDOW_START..WINDOW_END) {
+            val nowY = nowMin / 60f * hourPx - scrollPx
+            drawLine(Ink, Offset(lineX, nowY), Offset(size.width, nowY), strokeWidth = 2.dp.toPx())
+            drawCircle(Ink, radius = 4.dp.toPx(), center = Offset(lineX, nowY))
+            nowLabel?.let { drawText(it, color = Ink, topLeft = Offset(0f, nowY - 6.dp.toPx())) }
+        }
+    }
+}
 
 /** 高度由 lambda 在布局阶段读取（用于捏合缩放时时间轴内容高度变化，不触发组合/重组） */
 private fun Modifier.dynamicHeightPx(heightPx: () -> Int): Modifier = layout { measurable, constraints ->
