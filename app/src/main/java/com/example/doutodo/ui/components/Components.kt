@@ -42,6 +42,8 @@ import com.example.doutodo.data.CalBlock
 import com.example.doutodo.data.Project
 import com.example.doutodo.data.TaskItem
 import com.example.doutodo.ui.AppState
+import com.example.doutodo.ui.calendar.BlockBucket
+import com.example.doutodo.ui.calendar.blockBucket
 import com.example.doutodo.ui.theme.BorderDefault
 import com.example.doutodo.ui.theme.GreyFaint
 import com.example.doutodo.ui.theme.GreyStrong
@@ -242,9 +244,13 @@ fun ProjectBoxView(
     }
 }
 
-/** 日历块四档渲染（14h 基准下按时长分桶；放大升桶后补） */
+/** 日历块四档渲染：桶由当前缩放下的渲染高度决定（blockBucket 升桶规则） */
 @Composable
-fun CalBlockView(block: CalBlock, modifier: Modifier = Modifier) {
+fun CalBlockView(
+    block: CalBlock,
+    modifier: Modifier = Modifier,
+    bucket: BlockBucket = blockBucket(block.minutes, 1f),
+) {
     val bg = taskColor(block.colorIdx)
     Box(
         modifier
@@ -252,21 +258,21 @@ fun CalBlockView(block: CalBlock, modifier: Modifier = Modifier) {
             .padding(start = 12.dp, end = 8.dp)
     ) {
         val range = formatRange(block.startMin, block.minutes)
-        when {
-            block.minutes <= 15 -> Text(
+        when (bucket) {
+            BlockBucket.M15 -> Text(
                 block.title, style = Tx.Block15Title, color = InkSoft, maxLines = 1, softWrap = false
             )
-            block.minutes <= 30 -> Row(Modifier.padding(top = 2.dp)) {
+            BlockBucket.M30 -> Row(Modifier.padding(top = 2.dp)) {
                 Text(block.title, style = Tx.Block30, color = InkSoft, maxLines = 1, softWrap = false)
                 Spacer(Modifier.width(12.dp))
                 Text(range, style = Tx.Block30Time, color = InkTime, maxLines = 1, softWrap = false)
             }
-            block.minutes <= 45 -> Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            BlockBucket.M45 -> Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(block.title, style = Tx.Block45Title, color = InkSoft, maxLines = 1, softWrap = false)
                 Spacer(Modifier.width(10.dp))
                 Text(range, style = Tx.Block45Time, color = InkTime, maxLines = 1, softWrap = false)
             }
-            else -> Column(Modifier.padding(top = 5.dp)) {
+            BlockBucket.H60 -> Column(Modifier.padding(top = 5.dp)) {
                 Text(block.title, style = Tx.BlockTitle, color = InkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(range, style = Tx.BlockTime, color = InkTime, maxLines = 1)
             }

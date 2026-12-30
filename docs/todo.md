@@ -14,7 +14,14 @@
   - 去掉块短按切换完成态：短按无反应；长按预选/移动/拉伸保留；`CalBlockView` 不再按 `done` 变淡（完成态设计暂缓，模型字段保留待将来）
   - 记录产品决定：块暂不直接编辑、暂不做完成态；长度靠长按拉伸/移动；删除方向为拖到番茄球（待实现）；平滑捏合缩放时间轴列为 P1
   - 同步 `docs/spec-v1.md` R-C6/R-C7/R-C8/D-24
-- [ ] P1 待做：平滑捏合缩放时间轴 + 升桶（建议手势中用图层 scaleY 变换，落手吸附后提交新小时高，避免逐帧重组）、拖块到番茄删除、reduce motion / a11y 补全
+- [x] **P1 平滑捏合缩放时间轴 + 升桶（`test/p1-calendar` 分支）**
+  - 架构：新增 `BlockBucket/blockBucket(minutes, zoom)` 按渲染高度升桶；`CalendarIx.zoom` 为已提交缩放（1x–2.8x，1x=14h / 2.8x=5h=118.4dp/h），`pinchScale/pinchTranslateY` 为捏合图层预览值；`pinchPreviewTranslateY/scrollAfterZoomCommit` 纯函数
+  - Timeline/CalendarScreen 全部几何改为动态 `hourDp/hourPx`（`HOUR_H * zoom`），拖入放置、移动、拉伸、现在线、自动滚、预览统一跟随
+  - 捏合中：Timeline 双指检测（`PointerEventPass.Initial` 只消费双指事件，单指滚动/长按不受影响；`ix.pinching` 阻止长按选中），内容层 `graphicsLayer(scaleY=pinchScale, translationY=pinchTranslateY, origin=0,0)` 以焦点为轴连续缩放，组合阶段不读缩放值
+  - 松手：提交 `zoom`，记录 `pendingZoomScrollPx`，内容 `onGloballyPositioned` 布局完成后修正 `ScrollState` 保持焦点位置；一次重排刷新文字清晰度与升桶样式（15m 放大到 30m 桶会显示时间段）
+  - 测试：`CalendarModelTest` 增加 maxZoom 小时高、基础/升桶（15m@2.8→M30、30m@1.5→M45、30m@2.8→H60、45m@1.5→H60）、焦点换算单测；`ShellUiTest` 增加 `pinchZoom_smoothlyZoomsTimelineAndUpgradesBucket`（Compose `pinch` 双指手势，验证 15m 块升桶后出现 `08:00 – 08:15`）
+  - 单测与 7 项仪器测试全绿
+- [ ] P1 待做：拖块到番茄删除、reduce motion / a11y 补全
 
 ## 本轮 bug 修复与架构收口（2026-12-30）
 

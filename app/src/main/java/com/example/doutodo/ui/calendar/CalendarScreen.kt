@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,9 +54,12 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
@@ -104,6 +108,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -114,10 +119,12 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
     val today = LocalDate.now()
     val sel = state.selectedDate
     val density = LocalDensity.current
-    val hourPx = with(density) { HOUR_H.toPx() }
+    val zoom = ix.zoom
+    val hourDp = HOUR_H * zoom
+    val hourPx = with(density) { hourDp.toPx() }
     val pageGeometry = remember { PageGeometry() }
 
-    fun yDp(min: Float): Float = (min - WINDOW_START) / 60f * HOUR_H.value
+    fun yDp(min: Float): Float = (min - WINDOW_START) / 60f * hourDp.value
 
     fun minutesAtRoot(rootY: Float): Float {
         val contentTop = ix.viewport.top - scroll.value
@@ -252,7 +259,7 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
                 progress = { expand.value },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 timeline = {
-                    Timeline(state, ix, scroll, pageGeometry, placingId = state.placingTaskId, hourPx = hourPx, fullWidth = fullWidth, progress = { expand.value })
+                    Timeline(state, ix, scroll, pageGeometry, placingId = state.placingTaskId, hourDp = hourDp, zoom = zoom, fullWidth = fullWidth, progress = { expand.value })
                 },
                 panel = {
                     AnimatedPanelBox(
@@ -285,7 +292,7 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
             val dur = dragTask.minutes.coerceAtLeast(15)
             if (ps != null) {
                 val topDp = vpTopDp + yDp(ps.toFloat()) + 2f
-                val hDp = (dur / 60f * HOUR_H.value - 4f).coerceAtLeast(2f)
+                val hDp = (dur / 60f * hourDp.value - 4f).coerceAtLeast(2f)
                 Canvas(Modifier.fillMaxSize()) {
                     val k = density.density
                     val x = (vpLeftDp + blockXdp) * k
@@ -430,18 +437,21 @@ private fun Timeline(
     scroll: ScrollState,
     pageGeometry: PageGeometry,
     placingId: String?,
-    hourPx: Float,
+    hourDp: Dp,
+    zoom: Float,
     fullWidth: Dp,
     progress: () -> Float
 ) {
-    val contentH = HOUR_H * 14
+    val contentH = hourDp * 14
     val lineX = 44.dp
     // 时间块左缘常态与展开态都贴住时间轴（x=44dp），展开时只从右侧压缩
     val blockX = 44.dp
     val density = LocalDensity.current
     val densityScale = density.density
+    val hourPx = with(density) { hourDp.toPx() }
+    val scope = rememberCoroutineScope()
 
-    fun yDp(min: Float): Float = (min - WINDOW_START) / 60f * HOUR_H.value
+    fun yDp(min: Float): Float = (min - WINDOW_START) / 60f * hourDp.value
 
     Box(
         Modifier
@@ -452,6 +462,68 @@ private fun Timeline(
                 if (FlowMotion.deferGeometryUpdates) return@onGloballyPositioned
                 ix.viewport = Rect(pageGeometry.local(coords), Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
             }
+            .pointerInput(placingId) {
+                if (placingId != null) return@pointerInput
+                awaitEachGesture {
+                    val first = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val firstId = first.id
+                    var secondId: PointerId? = null
+                    while (secondId == null) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val ch1 = event.changes.firstOrNull { it.id == firstId }
+                        if (ch1 == null || !ch1.pressed) return@awaitEachGesture
+                        val second = event.changes.firstOrNull { it.id != firstId && it.pressed }
+                        if (second != null) {
+                            secondId = second.id
+                            val p1 = ch1.position
+                            val p2 = second.position
+                            val startZoom = ix.zoom
+                            var currentZoom = startZoom
+                            val focusContentPx = scroll.value.toFloat() + (p1.y + p2.y) / 2f
+                            var prevDistance = (p2 - p1).getDistance().coerceAtLeast(1f)
+                            ix.pinching = true
+                            ix.pinchScale = 1f
+                            ix.pinchTranslateY = 0f
+                            event.changes.forEach { if (it.pressed) it.consume() }
+                            try {
+                                var ended = false
+                                while (!ended) {
+                                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                    val a = ev.changes.firstOrNull { it.id == firstId }
+                                    val b = ev.changes.firstOrNull { it.id == secondId }
+                                    if (a == null || b == null || !a.pressed || !b.pressed) {
+                                        ended = true
+                                    } else {
+                                        val dist = (b.position - a.position).getDistance().coerceAtLeast(1f)
+                                        currentZoom = clampZoom(currentZoom * (dist / prevDistance))
+                                        prevDistance = dist
+                                        val scale = currentZoom / startZoom
+                                        val centroidY = (a.position.y + b.position.y) / 2f
+                                        val ty = if (currentZoom <= MIN_ZOOM + 0.0001f) 0f else
+                                            pinchPreviewTranslateY(centroidY, scroll.value.toFloat(), focusContentPx, scale)
+                                        ix.pinchScale = scale
+                                        ix.pinchTranslateY = ty
+                                        ev.changes.forEach { if (it.pressed) it.consume() }
+                                    }
+                                }
+                                val changed = kotlin.math.abs(currentZoom - startZoom) > 0.0001f
+                                val targetScroll = scrollAfterZoomCommit(scroll.value.toFloat(), ix.pinchTranslateY)
+                                ix.pinchScale = 1f
+                                ix.pinchTranslateY = 0f
+                                if (changed) {
+                                    ix.pendingZoomScrollPx = targetScroll
+                                    ix.zoom = currentZoom
+                                }
+                            } finally {
+                                ix.pinching = false
+                                ix.pinchScale = 1f
+                                ix.pinchTranslateY = 0f
+                            }
+                            break
+                        }
+                    }
+                }
+            }
     ) {
         Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
             Box(
@@ -459,6 +531,20 @@ private fun Timeline(
                     .wrapContentWidth(Alignment.Start, unbounded = true)
                     .requiredWidth(fullWidth)
                     .height(contentH)
+                    .graphicsLayer {
+                        scaleY = ix.pinchScale
+                        translationY = ix.pinchTranslateY
+                        transformOrigin = TransformOrigin(0f, 0f)
+                    }
+                    .onGloballyPositioned {
+                        val pending = ix.pendingZoomScrollPx
+                        if (pending != null) {
+                            ix.pendingZoomScrollPx = null
+                            scope.launch {
+                                scroll.scrollTo(pending.roundToInt().coerceIn(0, scroll.maxValue))
+                            }
+                        }
+                    }
                     .then(
                         if (placingId != null) Modifier.pointerInput(placingId, state.selectedDate) {
                             detectTapGestures { offset ->
@@ -512,11 +598,12 @@ private fun Timeline(
                     val isMoving = ix.moveBlockId == block.id && ix.moveActive
                     CalBlockView(
                         block,
-                        Modifier
+                        bucket = blockBucket(block.minutes, zoom),
+                        modifier = Modifier
                             .offset(y = (yDp(block.startMin.toFloat()) + 2f).dp)
                             .fillMaxWidth()
                             .then(Modifier.animatedHorizontalPadding(start = { blockX }, end = { 8.dp + PanelSpec.Width * progress().coerceIn(0f, 1f) }))
-                            .height(((block.minutes / 60f * HOUR_H.value) - 4f).coerceAtLeast(2f).dp)
+                            .height(((block.minutes / 60f * hourDp.value) - 4f).coerceAtLeast(2f).dp)
                             .then(if (isMoving) Modifier.graphicsLayer(alpha = 0.35f) else Modifier)
                             .onGloballyPositioned { if (!FlowMotion.deferGeometryUpdates) ix.blockRoots[block.id] = pageGeometry.local(it) }
                             .pointerInput(block.id, state.selectedDate, placingId) {
@@ -534,8 +621,8 @@ private fun Timeline(
                                         }
                                         @Suppress("UNREACHABLE_CODE") true
                                     }
-                                    // 暂不设计块完成态/点按编辑：短按无反应；位移超过 slop 交给时间轴滚动；长按进入预选/移动
-                                    if (phase != null) return@awaitEachGesture
+                                    // 暂不设计块完成态/点按编辑：短按无反应；位移超过 slop 交给时间轴滚动；双指捏合中不进入长按
+                                    if (phase != null || ix.pinching) return@awaitEachGesture
                                     // 长按：静止松开 = 预选（出框与手柄）；移动 = 拖动换位
                                     ix.selectedBlockId = block.id
                                     ix.moveBlockId = block.id
@@ -597,11 +684,12 @@ private fun Timeline(
                     val tgt = ix.moveTargetStart ?: movingBlock.startMin
                     CalBlockView(
                         movingBlock.copy(startMin = tgt),
-                        Modifier
+                        bucket = blockBucket(movingBlock.minutes, zoom),
+                        modifier = Modifier
                             .offset(y = (yDp(tgt.toFloat()) + 2f).dp)
                             .fillMaxWidth()
                             .then(Modifier.animatedHorizontalPadding(start = { blockX }, end = { 8.dp + PanelSpec.Width * progress().coerceIn(0f, 1f) }))
-                            .height(((movingBlock.minutes / 60f * HOUR_H.value) - 4f).coerceAtLeast(2f).dp)
+                            .height(((movingBlock.minutes / 60f * hourDp.value) - 4f).coerceAtLeast(2f).dp)
                             .graphicsLayer(alpha = 0.92f)
                     )
                 }

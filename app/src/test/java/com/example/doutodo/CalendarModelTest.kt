@@ -1,6 +1,11 @@
 package com.example.doutodo
 
+import com.example.doutodo.ui.calendar.BlockBucket
 import com.example.doutodo.ui.calendar.HOUR_H
+import com.example.doutodo.ui.calendar.MAX_ZOOM
+import com.example.doutodo.ui.calendar.blockBucket
+import com.example.doutodo.ui.calendar.pinchPreviewTranslateY
+import com.example.doutodo.ui.calendar.scrollAfterZoomCommit
 import com.example.doutodo.ui.calendar.WINDOW_END
 import com.example.doutodo.ui.calendar.WINDOW_START
 import com.example.doutodo.ui.calendar.findPlacementStart
@@ -87,5 +92,43 @@ class CalendarModelTest {
         // 10:40 -> snaps 10:45; overlaps 11:00-12:00 -> moved below to 12:00
         assertEquals(720, resolvePlacementStart(640f, 45, listOf(600 to 630, 660 to 720)))
         assertEquals(450, resolvePlacementStart(420f, 30, emptyList()))
+    }
+
+    @Test fun zoomMax_givesFiveHourWindowHourHeight() {
+        // 14h reference hour height 42.2857dp; 2.8x = 118.4dp (5h visible in same viewport)
+        assertEquals(118.4f, HOUR_H.value * MAX_ZOOM, 0.001f)
+    }
+
+    @Test fun blockBucket_baseZoomMatchesMinutesBuckets() {
+        assertEquals(BlockBucket.M15, blockBucket(15, 1f))
+        assertEquals(BlockBucket.M30, blockBucket(30, 1f))
+        assertEquals(BlockBucket.M45, blockBucket(45, 1f))
+        assertEquals(BlockBucket.H60, blockBucket(60, 1f))
+        assertEquals(BlockBucket.H60, blockBucket(180, 1f))
+    }
+
+    @Test fun blockBucket_upgradesByRenderedHeightWhenZoomed() {
+        // 15m at max zoom: 25.6dp tall -> reaches 30m height (17.14dp), not yet 45m (27.71dp)
+        assertEquals(BlockBucket.M30, blockBucket(15, MAX_ZOOM))
+        // 30m at 1.5x: 27.71dp -> exactly 45m threshold -> M45
+        assertEquals(BlockBucket.M45, blockBucket(30, 1.5f))
+        // 30m at max zoom: 55.2dp -> H60
+        assertEquals(BlockBucket.H60, blockBucket(30, MAX_ZOOM))
+        // 45m at 1.5x: 43.57dp -> H60
+        assertEquals(BlockBucket.H60, blockBucket(45, 1.5f))
+    }
+
+    @Test fun pinchMath_keepsFocalContentPointUnderCentroidAfterCommit() {
+        val scroll = 100f
+        val focusY = 100f
+        val focusContent = scroll + focusY // 200
+        val scale = 2f
+        val centroidY = 100f
+        val translateY = pinchPreviewTranslateY(centroidY, scroll, focusContent, scale)
+        // during pinch: content point (200) at 200*2 + ty - scroll(100) = 100
+        assertEquals(centroidY, focusContent * scale + translateY - scroll, 0.001f)
+        val newScroll = scrollAfterZoomCommit(scroll, translateY)
+        // after commit new layout coordinate = 200*2=400; 400 - newScroll = 100
+        assertEquals(centroidY, focusContent * scale - newScroll, 0.001f)
     }
 }
