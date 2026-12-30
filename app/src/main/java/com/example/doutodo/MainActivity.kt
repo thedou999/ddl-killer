@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.doutodo.ui.AppState
+import com.example.doutodo.ui.AppViewModel
 import com.example.doutodo.ui.Tab
 import com.example.doutodo.ui.ball.TomatoBall
 import com.example.doutodo.ui.calendar.CalendarIx
@@ -67,7 +68,7 @@ import com.example.doutodo.ui.theme.Ink
 import com.example.doutodo.ui.theme.Motion
 import com.example.doutodo.ui.theme.Tx
 import com.example.doutodo.ui.theme.White
-import com.example.doutodo.ui.fakeState
+import androidx.lifecycle.viewmodel.compose.viewModel
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -75,8 +76,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             DouTodoTheme {
-                val state = remember { fakeState() }
-                Shell(state)
+                val vm: AppViewModel = viewModel()
+                if (vm.ready) {
+                    Shell(vm.state)
+                } else {
+                    Box(Modifier.fillMaxSize().background(White))
+                }
             }
         }
     }

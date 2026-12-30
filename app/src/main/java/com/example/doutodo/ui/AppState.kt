@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.example.doutodo.data.AppSnapshot
 import com.example.doutodo.data.CalBlock
 import com.example.doutodo.data.Criterion
 import com.example.doutodo.data.Project
@@ -15,10 +16,12 @@ import java.util.UUID
 enum class Tab { Calendar, Projects }
 
 /**
- * 切片级状态持有（纯内存，无持久化）。
- * 后续换 Room 时，UI 只依赖此处接口。
+ * UI 状态持有：领域列表 + 页面瞬态。
+ * 领域变更完成后由调用方 commit()，由构造注入的 onCommit 交给 ViewModel 异步落库。
  */
-class AppState {
+class AppState(
+    private val onCommit: (AppSnapshot) -> Unit = {},
+) {
     val projects = mutableStateListOf<Project>()
     val tasks = mutableStateListOf<TaskItem>()
     val blocks = mutableStateListOf<CalBlock>()
@@ -39,6 +42,35 @@ class AppState {
     var ballHover by mutableStateOf(false)
     /** 点选放置中的任务 id（先点选、拖拽后补） */
     var placingTaskId by mutableStateOf<String?>(null)
+
+    /** 导出可持久化领域快照（不含 tab/selectedDate 等页面瞬态）。 */
+    fun snapshot(): AppSnapshot = AppSnapshot(
+        projects = projects.toList(),
+        tasks = tasks.toList(),
+        blocks = blocks.toList(),
+        staged = staged.toList(),
+        expandedProjects = expandedProjects.toList(),
+        leftKeys = leftKeys.toList(),
+        rightKeys = rightKeys.toList(),
+        taskOrder = taskOrder.toList(),
+    )
+
+    /** 从持久化快照恢复领域列表；不触发 onCommit。 */
+    fun restore(snapshot: AppSnapshot) {
+        projects.clear(); projects.addAll(snapshot.projects)
+        tasks.clear(); tasks.addAll(snapshot.tasks)
+        blocks.clear(); blocks.addAll(snapshot.blocks)
+        staged.clear(); staged.addAll(snapshot.staged)
+        expandedProjects.clear(); expandedProjects.addAll(snapshot.expandedProjects)
+        leftKeys.clear(); leftKeys.addAll(snapshot.leftKeys)
+        rightKeys.clear(); rightKeys.addAll(snapshot.rightKeys)
+        taskOrder.clear(); taskOrder.addAll(snapshot.taskOrder)
+    }
+
+    /** 在一次用户级操作完成后提交快照；拖拽过程中的实时中间态不要调用。 */
+    fun commit() {
+        onCommit(snapshot())
+    }
 
     fun taskById(id: String): TaskItem? = tasks.firstOrNull { it.id == id }
     fun projectById(id: String): Project? = projects.firstOrNull { it.id == id }

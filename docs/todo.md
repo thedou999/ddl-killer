@@ -2,6 +2,33 @@
 
 > 依据关系：`docs/spec-v1.md`（产品需求）与 Penpot 定稿（设计实现）共同构成依据，两者必须保持对齐；第一轮设计后的变化已回写 spec，发现漂移时同步修订，不以任一方旧版本压过另一方。
 
+## 当前路线（2026-12-30 评估）
+
+优先级按风险/依赖排序：
+
+- [x] **P0 数据层：Room 持久化 + AppViewModel**（已完成本轮）
+  - 新增 `data/AppSnapshot.kt`、`data/AppSnapshotMapper.kt`、`data/AppRepository.kt`、`data/local/{Entities,AppDao,AppDatabase}.kt`
+  - Room 实体：projects / criteria / tasks / blocks / staged / column_entries / task_order / expanded_projects / meta；`app/schemas/.../1.json` 已导出，版本 1
+  - `AppState` 保留原可观察列表接口不变，新增 `snapshot()/restore()/commit()`；构造注入 `onCommit`，UI 只在用户级操作完成时提交（表单保存、块完成/移动/拉伸、拖拽松手/删除、展开收起、暂存变更），拖拽中间态不写库
+  - `AppViewModel`（AndroidViewModel）：首次启动 seed 一次并写入 meta；之后即使数据清空也不再重灌示例；加载完成后 `ready` 才显示 Shell；`commit` 经 conflated Channel + Mutex 异步串行保存，配置变更复用 ViewModel，进程重建从 Room 恢复
+  - 快照事务：`Repository.save` 在单个 Room 事务内整包替换领域表（小数据/少实体阶段的取舍；规模扩大后改增量 DAO）
+  - 实测（Pixel_8 模拟器）：清数据启动自动写入 3 项目/14 任务/6 块；日历块点按完成、项目页新建任务 PersistTest 后 force-stop/重启仍在且 UI 可见
+  - 单测：`PersistenceTest`（snapshot/restore、实体映射往返保序、commit 回调、restore 不触发提交）全部通过
+  - 未做：UI 瞬态（tab/selectedDate）持久化、数据库迁移测试、Room 仪器测试、后台/进程被杀瞬间写入兜底
+- [ ] **P0 真机性能验证与 FLOW 收尾**
+  - 真机 Macrobenchmark（FrameTimingMetric）/Perfetto 验证；模拟器 release 已知剩 GPU draw 瓶颈（Slow UI 已 0）
+  - FLOW 状态机收敛：拖拽中底栏选中态、手势互斥、阈值/速度参数、offscreen 语义树隔离
+- [ ] **P0 状态机与测试补齐**
+  - 页面/拖拽/FLOW 会话统一状态源；配置变更与进程恢复；补 Compose UI 交互回归测试
+- [ ] **P1 日历遗留功能**
+  - CAL-02 时间轴放大升桶、块点按编辑、翻周手势（复用 `CalendarModel`/`CalendarIx`）
+- [ ] **P1 可访问性与动效收敛**
+  - reduce motion 降级、双页不可见页语义隔离、返回手势行为、底栏拖拽态
+- [ ] **P2 体验打磨**
+  - 空状态、设置页、深色主题（token 语义颜色）、滚轮惯性、球变形容器动效、个人网站进度条语义、标题空校验文案
+- [ ] **暂缓**
+  - 撤销、长按菜单、块完成态、云同步
+
 ## 动画（Phase 0 已完成）
 
 - [x] **Phase 0：动效文档 + token + 地基 + 表单动效**
@@ -117,4 +144,4 @@
   - 已有块交互（CAL-06）：长按静止松开出预选框（外扩 4/3.5、2dp 黑框）+ TL 黑底/BR 白底 14dp 圆角 4 手柄；拖 TL/BR 手柄调整起止（15 分钟吸附、最短 15 分钟、不越相邻块）；延伸区 35% 本色；移动边分钟提示；长按后移动 = 拖动换位（原位 0.35 变淡、目标位置预览块、按中心上下半区紧贴吸附到碰撞块下/上）；短按仍切换完成态
   - 项目页拖拽：列内拖动实时让位（按卡片中线插入）；跨列松手落位；展开盒内单任务行可单独拖（拖到其他项目盒收纳、拖到列变散任务、拖到删除/编辑/暂存）；收起盒仍整盒拖；拖到项目盒上整盒放大 1.03 且保持正常色；落点吸附：球 1.15（球未改）/删除 1.2/编辑 1.05；跟手拖影 1.05；靠近上下边缘两列一起自动滚（内容超出时）；拖到编辑键/取消时恢复原顺序
   - 仍未对齐/未做：CAL-02 放大升桶、FLOW-01 球拖动切页、滚轮惯性滑动、球动效、Room 持久化、个人网站进度条语义（定稿 6px 与验收 1/2 冲突）
-  - 未做：Room 持久化、拖拽排序/边缘自动滚、球变形动画与拖动切页、正式滚轮、时间轴缩放升桶、长按预选拉伸、块移动紧贴吸附、设置页
+  - 未做（截至该轮）：Room 持久化、拖拽排序/边缘自动滚、球变形动画与拖动切页、正式滚轮、时间轴缩放升桶、长按预选拉伸、块移动紧贴吸附、设置页（其中 Room/拖拽自动滚/球拖动/预选拉伸/块移动吸附已在后续完成）

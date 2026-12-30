@@ -114,7 +114,7 @@ fun StagingContent(
                             t, Modifier.fillMaxWidth().then(taskDragModifier(t)), padH = padH,
                             faded = t.id == draggedTaskId,
                             onClick = { onPickTask(t.id) },
-                            onLongClick = if (longPressUnstage) ({ state.unstage(ref) }) else null
+                            onLongClick = if (longPressUnstage) ({ state.unstage(ref); state.commit() }) else null
                         )
                     }
                 }
@@ -130,9 +130,10 @@ fun StagingContent(
                             expanded,
                             onToggle = {
                                 if (expanded) state.expandedProjects.remove(p.id) else state.expandedProjects.add(p.id)
+                                state.commit()
                             },
                             onTaskClick = { onPickTask(it.id) },
-                            onLongClick = if (longPressUnstage) ({ state.unstage(ref) }) else null,
+                            onLongClick = if (longPressUnstage) ({ state.unstage(ref); state.commit() }) else null,
                             taskListOverride = state.tasks.filter { t0 ->
                                 t0.projectId == p.id &&
                                     state.staged.none { it is StagedRef.TaskRef && it.taskId == t0.id }

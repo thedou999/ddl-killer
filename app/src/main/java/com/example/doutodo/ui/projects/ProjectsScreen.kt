@@ -454,8 +454,8 @@ fun ProjectsScreen(state: AppState, scrollState: ScrollState = rememberScrollSta
                         is Entry.Proj -> Sheet.EditProject(e.p.id)
                     }
                 }
-                "delete" -> deleteDragged(e)
-                else -> Unit // 列/项目盒/暂存已实时落位
+                "delete" -> { deleteDragged(e); state.commit() }
+                else -> state.commit() // 列/项目盒/暂存已实时落位，松手后一次落库
             }
             clearDrag()
         }
@@ -749,6 +749,7 @@ private fun EntryView(
                     onToggle = {
                         if (allowToggle) {
                             if (expanded) state.expandedProjects.remove(e.p.id) else state.expandedProjects.add(e.p.id)
+                            state.commit()
                         }
                     },
                     onTaskClick = { onTaskClick(it.id) },
@@ -1228,6 +1229,7 @@ private fun ColumnScope.TaskFields(state: AppState, initial: TaskItem?, onClose:
             val mins = minutes.coerceAtLeast(15)
             if (initial == null) state.addTask(title.trim(), mins, colorIdx, projectId)
             else state.updateTask(initial.id, title.trim(), mins, colorIdx, projectId)
+            state.commit()
             onClose()
         }
     }
@@ -1356,6 +1358,7 @@ private fun ColumnScope.ProjectFields(state: AppState, initial: Project?, onClos
                 .map { Criterion(it.id, it.text.trim(), it.done) }
             if (initial == null) state.addProject(title.trim(), colorIdx, criteria)
             else state.updateProject(initial.id, title.trim(), colorIdx, criteria)
+            state.commit()
             onClose()
         }
     }

@@ -164,7 +164,10 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
                     onDragEnd = {
                         val tsk = ix.dragTask
                         val ps = ix.previewStart
-                        if (tsk != null && ps != null) state.placeBlock(tsk.id, state.selectedDate, ps)
+                        if (tsk != null && ps != null) {
+                            state.placeBlock(tsk.id, state.selectedDate, ps)
+                            state.commit()
+                        }
                         ix.dragTask = null
                         ix.previewStart = null
                         ix.dropEdgeDir = 0
@@ -449,6 +452,7 @@ private fun Timeline(
                                 val dur = t?.minutes ?: 30
                                 val start = snapped.coerceIn(WINDOW_START, WINDOW_END - dur)
                                 state.placeBlock(placingId, state.selectedDate, start)
+                                state.commit()
                                 state.placingTaskId = null
                             }
                         } else Modifier
@@ -532,8 +536,10 @@ private fun Timeline(
                                         if (earlyRelease) {
                                             ix.selectedBlockId = null
                                             val idx = state.blocks.indexOfFirst { it.id == block.id }
-                                            if (idx >= 0) state.blocks[idx] =
-                                                state.blocks[idx].copy(done = !state.blocks[idx].done)
+                                            if (idx >= 0) {
+                                                state.blocks[idx] = state.blocks[idx].copy(done = !state.blocks[idx].done)
+                                                state.commit()
+                                            }
                                         }
                                         // movedBefore：让时间轴滚动接管
                                         return@awaitEachGesture
@@ -559,7 +565,10 @@ private fun Timeline(
                                                 val tgt = ix.moveTargetStart
                                                 if (tgt != null) {
                                                     val i = state.blocks.indexOfFirst { it.id == block.id }
-                                                    if (i >= 0) state.blocks[i] = state.blocks[i].copy(startMin = tgt)
+                                                    if (i >= 0) {
+                                                        state.blocks[i] = state.blocks[i].copy(startMin = tgt)
+                                                        state.commit()
+                                                    }
                                                 }
                                                 ix.selectedBlockId = null
                                             }
@@ -654,10 +663,13 @@ private fun Timeline(
                         val rs0 = ix.resize
                         if (rs0 != null) {
                             val i = state.blocks.indexOfFirst { it.id == selBlock.id }
-                            if (i >= 0) state.blocks[i] = state.blocks[i].copy(
-                                startMin = rs0.newStart,
-                                minutes = rs0.newEnd - rs0.newStart
-                            )
+                            if (i >= 0) {
+                                state.blocks[i] = state.blocks[i].copy(
+                                    startMin = rs0.newStart,
+                                    minutes = rs0.newEnd - rs0.newStart
+                                )
+                                state.commit()
+                            }
                         }
                         ix.resize = null
                         ix.selectedBlockId = null

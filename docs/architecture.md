@@ -1,12 +1,12 @@
 # DouTodo 当前架构（Compse 垂直切片）
 
-> 状态：内存数据版，架构在 `perf-tuning` 分支上整理。产品规格见 `docs/spec-v1.md`，动效规格见 `docs/motion-spec.md`。
+> 状态：已接入 Room 持久化（快照事务），架构在 `perf-tuning` 分支上整理。产品规格见 `docs/spec-v1.md`，动效规格见 `docs/motion-spec.md`。
 
 ## 1. 分层
 
 ```
 MainActivity / Shell          页面状态提升（CalendarIx、滚动位置）、底栏、唯一 TomatoBall 覆盖层
-        │
+        │  viewModel() -> AppViewModel（AndroidViewModel：加载/首启 seed/异步保存）
         ├── CalendarScreen    日期条 + Timeline + 块手势 + 暂存面板
         └── ProjectsScreen    两列混排 + 容器级拖拽状态机 + 表单 + 暂存融合面板
         │
@@ -16,12 +16,18 @@ ui/motion/AnimatedPrimitives  动画契约：rememberExpandProgress、AnimatedPa
                               PanelSpec、animatedHorizontalPadding（布局阶段读进度）
 ui/theme/                     Color / Type / Motion / Theme token
 data/Model.kt                 不可变数据模型
-ui/AppState.kt                单例可观察状态 + 领域操作 + fakeState
+data/AppSnapshot.kt           可持久化领域快照
+data/AppSnapshotMapper.kt     Snapshot <-> Room 实体映射（position 保序）
+data/AppRepository.kt         load()/save()：Room 事务内整包替换领域表
+data/local/                   Room Database / DAO / Entities（schema 版本 1）
+ui/AppState.kt                可观察领域列表 + 页面瞬态 + snapshot()/restore()/commit()
+ui/AppViewModel.kt            App 级 ViewModel + 持久化协调
 ```
 
 ## 2. 状态归属
 
-- **领域数据**（`projects/tasks/blocks/staged/expandedProjects` + 排序 `leftKeys/rightKeys/taskOrder`）与**跨屏 UI 状态**（`tab/selectedDate/ballExpanded/hideBall/ballHover/placingTaskId`）在 `AppState`；后续换 Room 时只替换这一层的数据来源/写入，UI 仍依赖同一组查询方法。
+- **领域数据**（`projects/tasks/blocks/staged/expandedProjects` + 排序 `leftKeys/rightKeys/taskOrder`）与**跨屏 UI 状态**（`tab/selectedDate/ballExpanded/hideBall/ballHover/placingTaskId`）在 `AppState`；`AppViewModel` 负责启动加载 + 首启示例 + 提交落库，UI 仍只依赖 `AppState` 原接口。
+- **持久化边界**：`AppState` 提供 `snapshot()/restore()/commit()`；UI 在用户级操作完成时调用 `commit()`（表单保存、块完成/移动/拉伸、拖拽松手/删除、展开收起、暂存变更），拖拽过程实时改内存列表但不写库。ViewModel 用 conflated Channel（只保留最新快照）+ Mutex 在 IO 线程串行保存；首次无 meta 时 seed 一次并写入 `seeded=1`，之后空数据也不会重灌。仓库目前为小数据取舍做事务内整包替换；数据量变大再换增量 DAO/局部更新。`tab/selectedDate` 等 UI 瞬态目前不持久化。
 - **页面级瞬态/手势状态**提升到 Shell 持有：
   - `CalendarIx`（viewport、当前拖拽/选中/拉伸/块坐标等）
   - `calendarScroll`、`projectsScroll`（切 tab 不丢滚动位置；为 FLOW-01 双页常驻预留）
@@ -51,4 +57,4 @@ ui/AppState.kt                单例可观察状态 + 领域操作 + fakeState
 - **FLOW-01 球拖动切页（已实现）**：Shell 双页常驻并排（项目页左/日历页右），`graphicsLayer.translationX` 在图层次读 `flow`/`dragProgress`；球唯一覆盖层 x=width*progress、gaze 36→-36；松手按 UP 坐标阈值 0.5 切页或回弹；切页保留两页状态。后续可把手势互斥规则进一步收敛到 Flow 状态机。
 - **CAL-02 时间轴缩放**：缩放只改时间轴几何参数，不改 Timeline 外层；升桶渲染已抽离在 `CalBlockView`，按缩放后的块高映射桶。
 - **大列表**：项目页两列改 Lazy，bounds 只跟踪可见项；每帧失效节点数设预算。
-- **持久化**：在 `AppState` 背后接 Room/Repository，状态 API 保持不变。
+- **持久化（已接入 v1）**：Room schema v1 已导出至 `app/schemas/`；`AppRepository` 负责快照事务读写；下一步需要数据库迁移策略、Room 仪器测试、UI 瞬态（tab/日期）恢复与真机 Macrobenchmark/Perfetto 基线。
