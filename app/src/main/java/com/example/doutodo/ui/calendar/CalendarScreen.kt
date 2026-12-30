@@ -77,6 +77,7 @@ import com.example.doutodo.ui.AppState
 import com.example.doutodo.ui.ball.StagingContent
 import com.example.doutodo.ui.components.CalBlockView
 import com.example.doutodo.ui.motion.AnimatedPanelBox
+import com.example.doutodo.ui.motion.FlowMotion
 import com.example.doutodo.ui.motion.PanelSpec
 import com.example.doutodo.ui.motion.animatedHorizontalPadding
 import com.example.doutodo.ui.motion.rememberExpandProgress
@@ -132,7 +133,7 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
     fun stagingDragModifier(t: TaskItem): Modifier {
         val key = "stage:${t.id}"
         return Modifier
-            .onGloballyPositioned { ix.nodeRoots[key] = it.positionInRoot() }
+            .onGloballyPositioned { if (!FlowMotion.active) ix.nodeRoots[key] = it.positionInRoot() }
             .pointerInput(t.id, sel) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { local ->
@@ -191,7 +192,7 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
         Modifier
             .fillMaxSize()
             .background(White)
-            .onGloballyPositioned { ix.calendarOrigin = it.positionInRoot() }
+            .onGloballyPositioned { if (!FlowMotion.active) ix.calendarOrigin = it.positionInRoot() }
     ) {
         val fullWidth = maxWidth
         Column(Modifier.fillMaxSize()) {
@@ -429,6 +430,7 @@ private fun Timeline(
             .clipToBounds()
             .background(White)
             .onGloballyPositioned { coords ->
+                if (FlowMotion.active) return@onGloballyPositioned
                 ix.viewport = Rect(coords.positionInRoot(), Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
             }
     ) {
@@ -504,7 +506,7 @@ private fun Timeline(
                             .then(Modifier.animatedHorizontalPadding(start = { blockX }, end = { 8.dp + PanelSpec.Width * progress().coerceIn(0f, 1f) }))
                             .height(((block.minutes / 60f * HOUR_H.value) - 4f).coerceAtLeast(2f).dp)
                             .then(if (isMoving) Modifier.graphicsLayer(alpha = 0.35f) else Modifier)
-                            .onGloballyPositioned { ix.blockRoots[block.id] = it.positionInRoot() }
+                            .onGloballyPositioned { if (!FlowMotion.active) ix.blockRoots[block.id] = it.positionInRoot() }
                             .pointerInput(block.id, state.selectedDate, placingId) {
                                 if (placingId != null) return@pointerInput
                                 awaitEachGesture {

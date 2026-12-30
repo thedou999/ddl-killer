@@ -103,6 +103,7 @@ import com.example.doutodo.ui.components.ProjectBoxView
 import com.example.doutodo.ui.components.ProjectChips
 import com.example.doutodo.ui.components.TaskCardView
 import com.example.doutodo.ui.motion.AnimatedPanelBox
+import com.example.doutodo.ui.motion.FlowMotion
 import com.example.doutodo.ui.motion.PanelSpec
 import com.example.doutodo.ui.motion.rememberExpandProgress
 import com.example.doutodo.ui.theme.BallRed
@@ -210,7 +211,8 @@ fun ProjectsScreen(state: AppState, scrollState: ScrollState = rememberScrollSta
         Modifier
             .fillMaxSize()
             .background(White)
-            .onGloballyPositioned { containerPos = it.positionInRoot() }
+            .onGloballyPositioned { if (FlowMotion.active) return@onGloballyPositioned
+            containerPos = it.positionInRoot() }
     ) {
         val density = LocalDensity.current
         val maxWPx = with(density) { maxWidth.toPx() }
@@ -732,6 +734,7 @@ private fun EntryView(
         layoutModifier
             .then(if (isDragged && e is Entry.Proj) Modifier.graphicsLayer(alpha = 0.55f) else Modifier)
             .onGloballyPositioned { coords ->
+                if (FlowMotion.active) return@onGloballyPositioned
                 if (reportBounds) {
                     val p = coords.positionInRoot() - containerPos
                     onBounds(entryKey(e), Rect(p, p + Offset(coords.size.width.toFloat(), coords.size.height.toFloat())))
@@ -804,6 +807,7 @@ private fun TwoColumns(
                 taskRowModifierFor = { t ->
                     Modifier
                         .onGloballyPositioned { coords ->
+                            if (FlowMotion.active) return@onGloballyPositioned
                             val p = coords.positionInRoot() - containerPos
                             bounds["task:${t.id}"] =
                                 Rect(p, p + Offset(coords.size.width.toFloat(), coords.size.height.toFloat()))
@@ -913,6 +917,7 @@ private fun ProjectsContent(
         val taskBoundsModifier: (TaskItem) -> Modifier = { tt ->
             Modifier
                 .onGloballyPositioned { coords ->
+                    if (FlowMotion.active) return@onGloballyPositioned
                     val p0 = coords.positionInRoot() - containerPos
                     bounds["task:${tt.id}"] =
                         Rect(p0, p0 + Offset(coords.size.width.toFloat(), coords.size.height.toFloat()))
@@ -922,6 +927,7 @@ private fun ProjectsContent(
         val projectBoundsModifier: (Project) -> Modifier = { pp ->
             Modifier
                 .onGloballyPositioned { coords ->
+                    if (FlowMotion.active) return@onGloballyPositioned
                     val p0 = coords.positionInRoot() - containerPos
                     bounds["proj:${pp.id}"] =
                         Rect(p0, p0 + Offset(coords.size.width.toFloat(), coords.size.height.toFloat()))

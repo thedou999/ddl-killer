@@ -83,6 +83,14 @@
   - 横拖球：`awaitEachGesture` 立即跟手 `dragProgress=startP+dx/width`（钳 0..1）；松手以 UP 坐标算最终进度，>=0.5 切日历否则回项目，`flow.snapTo` 后 tween 回落；未过阈值回弹；面板展开时忽略球横拖；底栏页签切换同一 `flow.animateTo`
   - 实测：项目→日历、日历→项目横拖切换正常；FLOW 中央态双页各半 + 球居中；切页后日历块长按选中/手柄位置正确；切回项目页拖「回邮件」入暂存正常；注意球在屏幕边缘需避开系统手势热区（右侧起手用 <380dp 内）
 
+- [x] **FLOW 视觉/手势/性能修正**
+  - 球半径 72→80dp（box 160dp，中心仍在底栏上沿：offset y=23dp-navInset；脸 gaze ±36dp 不变）
+  - 页面顺序改为 **日历页在左、项目页在右**：项目页 translationX=+W*p（跟手向右），日历页=-W*(1-p)；球心 x=W*p 即两页接缝（中央态完整上半球）；拖右进日历、拖左回项目
+  - 拖拽卡顿原因 1：页面图层平移时根与所有子项 `onGloballyPositioned` 每帧触发；Projects 根写 `containerPos` state 导致 ProjectsContent 子树逐帧重组，bounds/viewport/blockRoots 每帧 `positionInRoot()+Rect` 分配写入（仅顶层日志看不出，实际内容 lambda 在重组）
+  - 卡顿原因 2：球视觉与触摸节点是同一个随跟手移动的 Box，pointer 本地坐标随节点移动产生反馈（dx 被球的位移吃掉，progress 只走到 0.32/0.44 且阈值错判）
+  - 修复：新增 `FlowMotion` 引用计数（drag begin/end、nav/settle 动画 finally 配对）→ FLOW 期间各页 `onGloballyPositioned` 直接跳过（页面只平移，page-local 坐标不变，静止后仍有效）；球拆成视觉球（deferred 读进度移动/凝视）+ 静止透明触摸锚点（停在静止角落，本地 dx 稳定），UP 坐标算最终进度
+  - 实测 debug 球拖动 gfxinfo：janky 93.55%→40.74%，Slow UI 27→10；release：Slow UI 0、Slow draw 10、janky 40.7%（p50 22ms，模拟器 GPU 同时合成两整页的绘制瓶颈，UI 线程已不卡）
+
 ## 稍后做
 
 - [x] **1. 补 Penpot 关键状态板（已完成）**

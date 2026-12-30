@@ -59,6 +59,7 @@ import com.example.doutodo.ui.ball.TomatoBall
 import com.example.doutodo.ui.calendar.CalendarIx
 import com.example.doutodo.ui.calendar.CalendarScreen
 import com.example.doutodo.ui.projects.ProjectsScreen
+import com.example.doutodo.ui.motion.FlowMotion
 import com.example.doutodo.ui.theme.BorderDefault
 import com.example.doutodo.ui.theme.DouTodoTheme
 import com.example.doutodo.ui.theme.GreyFaint
@@ -90,7 +91,7 @@ private fun Shell(state: AppState) {
     val projectsScroll = rememberScrollState()
     val scope = rememberCoroutineScope()
 
-    // 页面流进度：0 = 项目页在左，1 = 日历页在右；只在布局/图层/绘制阶段读取
+    // 页面流进度：0 = 项目页(右)，1 = 日历页(左)；只在布局/图层/绘制阶段读取
     val flow = remember { Animatable(if (state.tab == Tab.Calendar) 1f else 0f, Float.VectorConverter) }
     // >=0 表示球拖动中（直接跟手），-1 表示使用 flow 动画值；仅图层/placement/draw 读取
     var dragProgress by remember { mutableFloatStateOf(-1f) }
@@ -99,11 +100,16 @@ private fun Shell(state: AppState) {
         val widthPx = with(LocalDensity.current) { maxWidth.toPx() }
 
         fun animateFlowTo(target: Tab) {
+            FlowMotion.begin()
             scope.launch {
-                flow.animateTo(
-                    targetValue = if (target == Tab.Calendar) 1f else 0f,
-                    animationSpec = tween(Motion.Emphasized, easing = Motion.EaseOutStandard)
-                )
+                try {
+                    flow.animateTo(
+                        targetValue = if (target == Tab.Calendar) 1f else 0f,
+                        animationSpec = tween(Motion.Emphasized, easing = Motion.EaseOutStandard)
+                    )
+                } finally {
+                    FlowMotion.end()
+                }
             }
         }
 
@@ -117,20 +123,21 @@ private fun Shell(state: AppState) {
         Column(Modifier.fillMaxSize()) {
             // 双页常驻：项目页在左、日历页在右，以图层平移切换（不改布局/不重组页面）
             Box(Modifier.weight(1f).fillMaxWidth().statusBarsPadding().clipToBounds()) {
+                // 页面顺序：日历在左、项目在右；球心 x=width*p 正好是两页接缝
                 Box(
                     Modifier.fillMaxSize().graphicsLayer {
                         val p = if (dragProgress >= 0f) dragProgress else flow.value
-                        translationX = -size.width * p
-                        alpha = if (p >= 1f) 0f else 1f
-                    }
-                ) { ProjectsScreen(state, projectsScroll) }
-                Box(
-                    Modifier.fillMaxSize().graphicsLayer {
-                        val p = if (dragProgress >= 0f) dragProgress else flow.value
-                        translationX = size.width * (1f - p)
+                        translationX = -size.width * (1f - p)
                         alpha = if (p <= 0f) 0f else 1f
                     }
                 ) { CalendarScreen(state, calendarIx, calendarScroll) }
+                Box(
+                    Modifier.fillMaxSize().graphicsLayer {
+                        val p = if (dragProgress >= 0f) dragProgress else flow.value
+                        translationX = size.width * p
+                        alpha = if (p >= 1f) 0f else 1f
+                    }
+                ) { ProjectsScreen(state, projectsScroll) }
             }
             Spacer(Modifier.height(57.dp + navInset))
         }
@@ -142,6 +149,7 @@ private fun Shell(state: AppState) {
             label = "ballHoverScale"
         )
         if (!state.hideBall) {
+            // 视觉球：位置/注视随 flow 进度移动、缩放；只读图层/placement/draw 阶段状态
             TomatoBall(
                 gazeX = {
                     val p = if (dragProgress >= 0f) dragProgress else flow.value
@@ -152,65 +160,88 @@ private fun Shell(state: AppState) {
                     .offset {
                         val p = if (dragProgress >= 0f) dragProgress else flow.value
                         IntOffset(
-                            x = (widthPx * p - 72.dp.toPx()).roundToInt(),
-                            y = (15.dp - navInset).toPx().roundToInt()
+                            x = (widthPx * p - 80.dp.toPx()).roundToInt(),
+                            y = (23.dp - navInset).toPx().roundToInt()
                         )
                     }
-                    .size(144.dp)
+                    .size(160.dp)
                     .graphicsLayer {
                         scaleX = ballScale
                         scaleY = ballScale
                     }
+            )
+            // 静止的触摸锚点：停在球的静止角落，拖动时节点不移动 → 本地坐标 dx 稳定无反馈
+            Box(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .offset {
+                        val centerX = if (state.tab == Tab.Calendar) widthPx else 0f
+                        IntOffset(
+                            x = (centerX - 80.dp.toPx()).roundToInt(),
+                            y = (23.dp - navInset).toPx().roundToInt()
+                        )
+                    }
+                    .size(160.dp)
                     .clip(CircleShape)
                     .pointerInput(state.ballExpanded, state.tab) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val slop = viewConfiguration.touchSlop
-                            var dragging = false
-                            var moved = false
-                            var startP = 0f
-                            while (true) {
-                                val ev = awaitPointerEvent()
-                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!ch.pressed) {
-                                    if (dragging) {
-                                        // 以 UP 事件坐标为准计算最终进度，避免中间 MOVE 丢帧导致阈值判断偏差
-                                        val upDx = ch.position.x - down.position.x
-                                        val finalP = (startP + upDx / widthPx).coerceIn(0f, 1f)
-                                        val target = if (finalP >= 0.5f) Tab.Calendar else Tab.Projects
-                                        scope.launch {
-                                            flow.snapTo(finalP)
-                                            dragProgress = -1f
-                                            state.tab = target
-                                            state.ballExpanded = false
-                                            flow.animateTo(
-                                                targetValue = if (target == Tab.Calendar) 1f else 0f,
-                                                animationSpec = tween(Motion.Emphasized, easing = Motion.EaseOutStandard)
-                                            )
+                        var dragBegan = false
+                        try {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val slop = viewConfiguration.touchSlop
+                                var dragging = false
+                                var moved = false
+                                var startP = 0f
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!ch.pressed) {
+                                        if (dragging) {
+                                            val upDx = ch.position.x - down.position.x
+                                            val finalP = (startP + upDx / widthPx).coerceIn(0f, 1f)
+                                            val target = if (finalP >= 0.5f) Tab.Calendar else Tab.Projects
+                                            dragBegan = false
+                                            scope.launch {
+                                                try {
+                                                    flow.snapTo(finalP)
+                                                    dragProgress = -1f
+                                                    state.tab = target
+                                                    state.ballExpanded = false
+                                                    flow.animateTo(
+                                                        targetValue = if (target == Tab.Calendar) 1f else 0f,
+                                                        animationSpec = tween(Motion.Emphasized, easing = Motion.EaseOutStandard)
+                                                    )
+                                                } finally {
+                                                    FlowMotion.end()
+                                                }
+                                            }
+                                        } else if (!moved) {
+                                            state.ballExpanded = !state.ballExpanded
                                         }
-                                    } else if (!moved) {
-                                        state.ballExpanded = !state.ballExpanded
+                                        ch.consume()
+                                        break
                                     }
-                                    ch.consume()
-                                    break
-                                }
-                                val dx = ch.position.x - down.position.x
-                                if (!dragging) {
-                                    if (abs(dx) > slop) {
-                                        moved = true
-                                        // 面板展开时不响应球横拖切页
-                                        if (!state.ballExpanded) {
-                                            dragging = true
-                                            startP = flow.value
-                                            dragProgress = startP
-                                            scope.launch { flow.stop() }
+                                    val dx = ch.position.x - down.position.x
+                                    if (!dragging) {
+                                        if (abs(dx) > slop) {
+                                            moved = true
+                                            if (!state.ballExpanded) {
+                                                dragging = true
+                                                startP = flow.value
+                                                dragProgress = startP
+                                                dragBegan = true
+                                                FlowMotion.begin()
+                                                scope.launch { flow.stop() }
+                                            }
                                         }
+                                    } else {
+                                        ch.consume()
+                                        dragProgress = (startP + dx / widthPx).coerceIn(0f, 1f)
                                     }
-                                } else {
-                                    ch.consume()
-                                    dragProgress = (startP + dx / widthPx).coerceIn(0f, 1f)
                                 }
                             }
+                        } finally {
+                            if (dragBegan) FlowMotion.end()
                         }
                     }
             )
