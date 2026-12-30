@@ -8,7 +8,6 @@ import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.animateBounds
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.core.spring
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.layout.layout
@@ -18,7 +17,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -88,6 +87,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
@@ -569,6 +572,10 @@ fun ProjectsScreen(state: AppState, scrollState: ScrollState = rememberScrollSta
                     .size(56.dp)
                     .clip(CircleShape)
                     .background(SurfaceSubtle)
+                    .semantics {
+                        contentDescription = "新建任务或项目"
+                        role = Role.Button
+                    }
                     .clickable { sheet = Sheet.NewTask },
                 contentAlignment = Alignment.Center
             ) {
@@ -583,7 +590,8 @@ fun ProjectsScreen(state: AppState, scrollState: ScrollState = rememberScrollSta
                         .padding(top = 20.dp, end = 14.dp)
                         .graphicsLayer(scaleX = sDel, scaleY = sDel)
                         .size(56.dp)
-                        .background(DangerRed, CircleShape),
+                        .background(DangerRed, CircleShape)
+                        .semantics { contentDescription = "松开删除" },
                     contentAlignment = Alignment.Center
                 ) { TrashIcon() }
                 val sEdit = if (near == "edit") 1.2f else 1f
@@ -593,7 +601,8 @@ fun ProjectsScreen(state: AppState, scrollState: ScrollState = rememberScrollSta
                         .padding(end = 16.dp, bottom = 16.dp)
                         .graphicsLayer(scaleX = sEdit, scaleY = sEdit)
                         .size(56.dp)
-                        .background(SurfaceSubtle, CircleShape),
+                        .background(SurfaceSubtle, CircleShape)
+                        .semantics { contentDescription = "松开编辑" },
                     contentAlignment = Alignment.Center
                 ) { PencilIcon() }
             }
@@ -638,8 +647,8 @@ fun ProjectsScreen(state: AppState, scrollState: ScrollState = rememberScrollSta
                         Box(
                             Modifier.fillMaxSize()
                                 .animateEnterExit(
-                                    enter = fadeIn(tween(Motion.ScrimIn, easing = Motion.EaseOutStandard)),
-                                    exit = fadeOut(tween(Motion.ScrimOut, easing = Motion.EaseInStandard)),
+                                    enter = fadeIn(Motion.motionTween(Motion.ScrimIn, Motion.EaseOutStandard)),
+                                    exit = fadeOut(Motion.motionTween(Motion.ScrimOut, Motion.EaseInStandard)),
                                     label = "sheetScrim"
                                 )
                                 .background(Color(0xFF111111).copy(alpha = 0.4f))
@@ -651,10 +660,10 @@ fun ProjectsScreen(state: AppState, scrollState: ScrollState = rememberScrollSta
                                 .fillMaxWidth()
                                 .animateEnterExit(
                                     enter = slideInVertically(
-                                        animationSpec = tween(Motion.SheetOpen, easing = Motion.EaseOutStandard)
+                                        animationSpec = Motion.motionTween(Motion.SheetOpen, Motion.EaseOutStandard)
                                     ) { it },
                                     exit = slideOutVertically(
-                                        animationSpec = tween(Motion.SheetClose, easing = Motion.EaseInStandard)
+                                        animationSpec = Motion.motionTween(Motion.SheetClose, Motion.EaseInStandard)
                                     ) { it },
                                     label = "sheetPanel"
                                 )
@@ -930,7 +939,8 @@ private fun ProjectsContent(
                     Modifier.animateBounds(
                         lookaheadScope = scope,
                         boundsTransform = { _, _ ->
-                            spring(
+                            if (Motion.reduceMotion) androidx.compose.animation.core.snap()
+                            else spring(
                                 dampingRatio = Motion.SpringDamping,
                                 stiffness = Motion.SpringStiffness,
                                 visibilityThreshold = Rect.VisibilityThreshold
@@ -1066,7 +1076,7 @@ private fun FormTabs(selected: FormKind, onSelect: (FormKind) -> Unit) {
         val half = maxWidth / 2
         val pillX by animateDpAsState(
             targetValue = if (selected == FormKind.Task) 0.dp else half,
-            animationSpec = tween(Motion.Standard, easing = Motion.EaseOutStandard),
+            animationSpec = Motion.motionTween(Motion.Standard, Motion.EaseOutStandard),
             label = "tabPillX"
         )
         Box(
@@ -1087,7 +1097,7 @@ private fun FormTabs(selected: FormKind, onSelect: (FormKind) -> Unit) {
 private fun FormTab(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val color by animateColorAsState(
         targetValue = if (selected) Ink else GreyMid,
-        animationSpec = tween(Motion.Quick, easing = Motion.EaseOutStandard),
+        animationSpec = Motion.motionTween(Motion.Quick, Motion.EaseOutStandard),
         label = "tabColor"
     )
     Box(
@@ -1209,7 +1219,7 @@ private fun FormButtons(onClose: () -> Unit, onSave: () -> Unit) {
     val savePressed by saveInteraction.collectIsPressedAsState()
     val saveBg by animateColorAsState(
         targetValue = if (savePressed) Color(0xFF333333) else Ink,
-        animationSpec = tween(Motion.Press),
+        animationSpec = Motion.motionTween(Motion.Press),
         label = "saveBg"
     )
     Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1308,17 +1318,17 @@ private fun ColumnScope.ProjectFields(state: AppState, initial: Project?, onClos
             }
             val bgColor by animateColorAsState(
                 targetValue = rowBg,
-                animationSpec = tween(Motion.Quick, easing = Motion.EaseOutStandard),
+                animationSpec = Motion.motionTween(Motion.Quick, Motion.EaseOutStandard),
                 label = "critBg"
             )
             val circleColor by animateColorAsState(
                 targetValue = if (row.done) Ink else SurfaceSubtle,
-                animationSpec = tween(Motion.Quick, easing = Motion.EaseOutStandard),
+                animationSpec = Motion.motionTween(Motion.Quick, Motion.EaseOutStandard),
                 label = "critCircle"
             )
             val textColor by animateColorAsState(
                 targetValue = if (row.done) GreyMid else Ink,
-                animationSpec = tween(Motion.Quick, easing = Motion.EaseOutStandard),
+                animationSpec = Motion.motionTween(Motion.Quick, Motion.EaseOutStandard),
                 label = "critText"
             )
             Row(

@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.example.doutodo.data.TaskItem
@@ -107,6 +108,10 @@ class CalendarIx {
     var moveStartPage: Offset = Offset.Zero
     /** 拖块靠近时间轴上下边缘的自动滚动方向：-1 上 / 0 无 / 1 下 */
     var moveEdgeDir by mutableIntStateOf(0)
+    /** 拖块经过番茄球（拖到番茄删除） */
+    var moveOverBall by mutableStateOf(false)
+    /** 日历页根尺寸（px，页内坐标），番茄球圆心在右下角 (width, height) */
+    var pageSizePx: Size = Size.Zero
     var resize by mutableStateOf<ResizeSel?>(null)
 
     // 时间轴缩放：zoom 为已提交布局缩放；捏合期间只更新 previewZoom/previewScrollPx 供预览 Canvas 绘制（不触发布局/重组）；

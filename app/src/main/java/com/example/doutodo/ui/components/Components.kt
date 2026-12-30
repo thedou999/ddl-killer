@@ -2,7 +2,6 @@ package com.example.doutodo.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -174,7 +173,7 @@ fun ProjectBoxView(
     // 拖拽悬停整盒目标放大：弹簧缓动，仅在 layer 阶段读取，盒内任务随盒子一起平滑放大/恢复
     val dropScale = animateFloatAsState(
         targetValue = if (dropTargetScale) 1.03f else 1f,
-        animationSpec = spring(dampingRatio = Motion.SpringDamping, stiffness = Motion.SpringStiffness),
+        animationSpec = Motion.motionSpring<Float>(),
         label = "projectDropScale"
     )
     val clickMod = if (onLongClick != null) {
@@ -287,7 +286,7 @@ fun ColorDots(selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modif
         TaskPalette.forEachIndexed { i, c ->
             val ring by animateFloatAsState(
                 targetValue = if (i == selected) 1f else 0f,
-                animationSpec = tween(Motion.Quick, easing = Motion.EaseOutStandard),
+                animationSpec = Motion.motionTween<Float>(Motion.Quick, Motion.EaseOutStandard),
                 label = "colorRing"
             )
             Box(

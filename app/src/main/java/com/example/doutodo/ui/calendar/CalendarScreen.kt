@@ -67,6 +67,9 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -218,7 +221,10 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
         Modifier
             .fillMaxSize()
             .background(White)
-            .onGloballyPositioned { pageGeometry.root = it }
+            .onGloballyPositioned {
+                pageGeometry.root = it
+                ix.pageSizePx = Size(it.size.width.toFloat(), it.size.height.toFloat())
+            }
     ) {
         val fullWidth = maxWidth
         Column(Modifier.fillMaxSize()) {
@@ -399,8 +405,19 @@ private fun DateStrip(state: AppState) {
             val date = sunday.plusDays(i.toLong())
             val selected = date == sel
             val hasBlock = state.blocksOn(date).isNotEmpty()
+            val dateDesc = buildString {
+                append(date.monthValue).append("月").append(date.dayOfMonth).append("日 周").append(WEEK_CHARS[i])
+                if (date == LocalDate.now()) append("，今天")
+                if (hasBlock) append("，有任务")
+                if (selected) append("，已选中")
+            }
             Column(
-                Modifier.weight(1f).clickable { state.selectedDate = date },
+                Modifier.weight(1f)
+                    .clickable { state.selectedDate = date }
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = dateDesc
+                        this.selected = selected
+                    },
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Column(
@@ -487,6 +504,8 @@ private fun Timeline(
                             ix.moveBlockId = null
                             ix.moveActive = false
                             ix.moveEdgeDir = 0
+                            ix.moveOverBall = false
+                            state.ballHover = false
                             val p1 = ch1.position
                             val p2 = second.position
                             val startZoom = ix.zoom
@@ -576,8 +595,8 @@ private fun Timeline(
         // 拖块靠近时间轴上下边缘时自动滚动（指针不动也持续更新落点）
         LaunchedEffect(ix.moveEdgeDir, ix.moveBlockId, ix.moveActive) {
             val id = ix.moveBlockId
-            if (id == null || !ix.moveActive || ix.moveEdgeDir == 0) return@LaunchedEffect
-            while (ix.moveEdgeDir != 0 && ix.moveBlockId == id && ix.moveActive) {
+            if (id == null || !ix.moveActive || ix.moveEdgeDir == 0 || ix.moveOverBall) return@LaunchedEffect
+            while (ix.moveEdgeDir != 0 && ix.moveBlockId == id && ix.moveActive && !ix.moveOverBall) {
                 scroll.scrollBy(ix.moveEdgeDir * 10f)
                 recomputeBlockMoveTarget()
                 delay(16)
@@ -694,6 +713,7 @@ private fun Timeline(
                             .pointerInput(block.id, state.selectedDate, placingId) {
                                 if (placingId != null) return@pointerInput
                                 val edgePx = 48.dp.toPx()
+                                val ballHitRadiusPx = 96.dp.toPx()
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = false)
                                     val phase = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
@@ -715,6 +735,7 @@ private fun Timeline(
                                     ix.moveTotal = Offset.Zero
                                     ix.moveTargetStart = block.startMin
                                     ix.moveEdgeDir = 0
+                                    ix.moveOverBall = false
                                     val broot0 = ix.blockRoots[block.id] ?: Offset.Zero
                                     val fingerPage0 = broot0 + down.position
                                     ix.moveGrabOffset = down.position
@@ -730,17 +751,25 @@ private fun Timeline(
                                         if (ch == null || !ch.pressed) {
                                             ch?.consume()
                                             if (ix.moveActive) {
-                                                val tgt = ix.moveTargetStart
-                                                if (tgt != null) {
-                                                    val i = state.blocks.indexOfFirst { it.id == block.id }
-                                                    if (i >= 0) {
-                                                        state.blocks[i] = state.blocks[i].copy(startMin = tgt)
-                                                        state.commit()
+                                                if (ix.moveOverBall) {
+                                                    // 拖到番茄球松手：删除该块
+                                                    state.blocks.removeAll { it.id == block.id }
+                                                    state.commit()
+                                                } else {
+                                                    val tgt = ix.moveTargetStart
+                                                    if (tgt != null) {
+                                                        val i = state.blocks.indexOfFirst { it.id == block.id }
+                                                        if (i >= 0) {
+                                                            state.blocks[i] = state.blocks[i].copy(startMin = tgt)
+                                                            state.commit()
+                                                        }
                                                     }
                                                 }
                                                 ix.selectedBlockId = null
                                             }
                                             ix.moveEdgeDir = 0
+                                            ix.moveOverBall = false
+                                            state.ballHover = false
                                             ix.moveBlockId = null
                                             ix.moveActive = false
                                             ix.moveTargetStart = null
@@ -752,13 +781,24 @@ private fun Timeline(
                                             ch.consume()
                                             if (ix.moveTotal.getDistance() > 3f) ix.moveActive = true
                                             if (ix.moveActive) {
-                                                recomputeBlockMoveTarget()
                                                 val fingerPage = ix.moveStartPage + ix.moveTotal
-                                                val vp = ix.viewport
-                                                ix.moveEdgeDir = when {
-                                                    fingerPage.y < vp.top + edgePx -> -1
-                                                    fingerPage.y > vp.bottom - edgePx -> 1
-                                                    else -> 0
+                                                val page = ix.pageSizePx
+                                                val overBall = page.width > 0f && page.height > 0f &&
+                                                    (fingerPage - Offset(page.width, page.height)).getDistance() <= ballHitRadiusPx
+                                                if (overBall != ix.moveOverBall) {
+                                                    ix.moveOverBall = overBall
+                                                    state.ballHover = overBall
+                                                }
+                                                if (overBall) {
+                                                    ix.moveEdgeDir = 0
+                                                } else {
+                                                    recomputeBlockMoveTarget()
+                                                    val vp = ix.viewport
+                                                    ix.moveEdgeDir = when {
+                                                        fingerPage.y < vp.top + edgePx -> -1
+                                                        fingerPage.y > vp.bottom - edgePx -> 1
+                                                        else -> 0
+                                                    }
                                                 }
                                             }
                                         }
@@ -772,6 +812,7 @@ private fun Timeline(
                 val movingActive = ix.moveActive
                 if (movingBlock != null && movingActive) {
                     Canvas(Modifier.matchParentSize()) {
+                        if (ix.moveOverBall) return@Canvas
                         val tgt = ix.moveTargetStart ?: return@Canvas
                         val hourPx = hourPxNow()
                         val top = (tgt - WINDOW_START) / 60f * hourPx + twoDpPx

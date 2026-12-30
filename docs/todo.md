@@ -2,6 +2,21 @@
 
 > 依据关系：`docs/spec-v1.md`（产品需求）与 Penpot 定稿（设计实现）共同构成依据，两者必须保持对齐；第一轮设计后的变化已回写 spec，发现漂移时同步修订，不以任一方旧版本压过另一方。
 
+## P1 收尾（2026-12-30）：拖块删除 / reduce motion / a11y
+
+- [x] **拖块到番茄球删除**
+  - `CalendarIx.moveOverBall` + `pageSizePx`：拖块时触点进入右下番茄球命中区（96dp）即高亮球 `ballHover=true`（球 1.15×），占位符隐藏、自动滚动暂停
+  - 松手若在球上：从 `state.blocks` 删除该块并 commit；取消/离开球恢复正常落位；实测拖「设计评审」到球上松手块消失
+- [x] **Reduce motion**
+  - `Motion.reduceMotion` 在 `MainActivity.onResume` 读取 `Settings.Global.ANIMATOR_DURATION_SCALE == 0` 更新
+  - 新增 `Motion.motionTween/motionSpring`，全部装饰性 tween/spring/animateBounds 改为走它：开启时直接 `snap()` 跳终态；跟手拖拽/捏合预览/FLOW 跟手不受影响
+- [x] **Accessibility 补全（第一轮）**
+  - 番茄球：`contentDescription=番茄暂存球`、role Button、`stateDescription` 描述展开/收起与拖动切页、语义 `onClick` 可切换展开
+  - 底栏 NavItem：role Tab + selected 语义；日期条格：合并语义描述（月日/周几/今天/有任务/选中）
+  - 项目页 FAB：`新建任务或项目`；拖动态删除/编辑键补描述
+  - 新增 `ShellUiTest.accessibility_coreControlsHaveDescriptions`（仪器测试 9 项全绿）
+- [ ] P1 仍余：球边系统手势排除、翻周/捏合/拖块互斥更细回归、捏合预览视觉细节对齐
+
 ## 本轮 bug 修复（2026-12-30 日历块拖动）
 
 - [x] 日历任务块拖动重做 + 落点求解修复

@@ -2,6 +2,10 @@ package com.example.doutodo.ui.theme
 
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 
 /**
  * 动效 token（对应 docs/motion-spec.md）。
@@ -30,4 +34,17 @@ object Motion {
     // ---- 弹簧（拖拽/吸附/落位，后续实现使用） ----
     const val SpringDamping = 0.85f
     const val SpringStiffness = 500f
+
+    /** 系统开启「移除动画 / 动画时长 0」时置 true（MainActivity onResume 读取），装饰性动画直接跳终态，跟手拖动不受影响 */
+    @Volatile
+    var reduceMotion: Boolean = false
+
+    fun <T> motionTween(durationMillis: Int, easing: Easing = EaseOutStandard): FiniteAnimationSpec<T> =
+        if (reduceMotion) snap() else tween(durationMillis, easing = easing)
+
+    fun <T> motionSpring(
+        dampingRatio: Float = SpringDamping,
+        stiffness: Float = SpringStiffness,
+    ): FiniteAnimationSpec<T> =
+        if (reduceMotion) snap() else spring(dampingRatio = dampingRatio, stiffness = stiffness)
 }

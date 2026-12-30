@@ -1,6 +1,7 @@
 package com.example.doutodo
 
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
@@ -16,7 +17,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -85,6 +93,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // 尊重系统「移除动画」(Animator duration scale = 0)：装饰动画直接跳终态，跟手拖拽保留
+        Motion.reduceMotion = runCatching {
+            Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+        }.getOrDefault(false)
+    }
+
     override fun onStop() {
         super.onStop()
         // 进入后台时同步刷一次，降低刚操作完即被系统杀进程导致丢最后状态的概率
@@ -141,7 +157,7 @@ fun DouTodoShell(state: AppState) {
         // 拖拽悬停到球上与暂存区展开态共用同一放大态与弹簧动画
         val ballScale by animateFloatAsState(
             targetValue = if (state.ballHover || state.ballExpanded) 1.15f else 1f,
-            animationSpec = spring(dampingRatio = Motion.SpringDamping, stiffness = Motion.SpringStiffness),
+            animationSpec = Motion.motionSpring<Float>(),
             label = "ballHoverScale"
         )
         if (!state.hideBall) {
@@ -179,6 +195,15 @@ fun DouTodoShell(state: AppState) {
                     }
                     .size(160.dp)
                     .clip(CircleShape)
+                    .semantics {
+                        contentDescription = "番茄暂存球"
+                        role = Role.Button
+                        stateDescription = if (state.ballExpanded) "暂存区已展开，左右拖动切换页面" else "暂存区已收起，点击展开或左右拖动切换页面"
+                        onClick(label = if (state.ballExpanded) "收起暂存区" else "展开暂存区") {
+                            flowCtrl.onBallTap()
+                            true
+                        }
+                    }
                     // 以宽度为 key（不跟随 ballExpanded / tab 重启）；展开态横拖不会取消手势
                     .pointerInput(widthPx) {
                         try {
@@ -246,7 +271,13 @@ fun DouTodoShell(state: AppState) {
 @Composable
 private fun NavItem(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(
-        modifier.clickable(onClick = onClick).padding(top = 16.dp),
+        modifier
+            .semantics {
+                role = Role.Tab
+                this.selected = selected
+            }
+            .clickable(onClick = onClick)
+            .padding(top = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(

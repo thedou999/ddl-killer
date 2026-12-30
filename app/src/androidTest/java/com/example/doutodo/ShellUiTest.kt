@@ -3,6 +3,7 @@ package com.example.doutodo
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -110,5 +111,18 @@ class ShellUiTest {
         compose.waitForIdle()
         assertEquals(com.example.doutodo.ui.Tab.Projects, state.tab)
         assertFalse("原本收起时切页后仍收起", state.ballExpanded)
+    }
+
+    @Test fun accessibility_coreControlsHaveDescriptions() {
+        val state = fakeState()
+        compose.setContent { DouTodoTheme { DouTodoShell(state) } }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("番茄暂存球").assertExists()
+        compose.onNodeWithContentDescription("新建任务或项目").assertExists()
+        // 点击语义展开暂存区
+        compose.onNodeWithContentDescription("番茄暂存球").performTouchInput { click() }
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+        assertTrue(state.ballExpanded)
     }
 }

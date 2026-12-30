@@ -2,7 +2,6 @@ package com.example.doutodo.ui.flow
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -85,7 +84,7 @@ class FlowController(
             try {
                 flow.animateTo(
                     targetValue = if (target == Tab.Calendar) 1f else 0f,
-                    animationSpec = tween(Motion.Emphasized, easing = Motion.EaseOutStandard),
+                    animationSpec = Motion.motionTween<Float>(Motion.Emphasized, Motion.EaseOutStandard),
                 )
             } finally {
                 FlowMotion.end()
@@ -150,7 +149,7 @@ class FlowController(
                 state.tab = target
                 flow.animateTo(
                     targetValue = if (target == Tab.Calendar) 1f else 0f,
-                    animationSpec = tween(Motion.Emphasized, easing = Motion.EaseOutStandard),
+                    animationSpec = Motion.motionTween<Float>(Motion.Emphasized, Motion.EaseOutStandard),
                 )
             } finally {
                 FlowMotion.end()

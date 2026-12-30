@@ -3,7 +3,6 @@ package com.example.doutodo.ui.motion
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -46,7 +45,7 @@ fun rememberExpandProgress(expanded: Boolean): Animatable<Float, AnimationVector
         try {
             progress.animateTo(
                 targetValue = target,
-                animationSpec = tween(Motion.Emphasized, easing = Motion.EaseOutStandard)
+                animationSpec = Motion.motionTween<Float>(Motion.Emphasized, Motion.EaseOutStandard)
             )
         } finally {
             FlowMotion.endLayout()
