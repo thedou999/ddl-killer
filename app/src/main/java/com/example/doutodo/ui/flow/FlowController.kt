@@ -72,10 +72,13 @@ class FlowController(
         if (phase is FlowPhase.Dragging) return
         if (state.tab == target) return
         val token = ++session
+        // 底栏切页与拖拽手势一致：原本展开则先随收拢动画收回，落页后再展开
+        val pendingReopen = (phase as? FlowPhase.Settling)?.reopenExpanded == true
+        val reopen = state.ballExpanded || pendingReopen
         state.tab = target
         state.ballExpanded = false
         dragProgress = -1f
-        phase = FlowPhase.Settling(target, reopenExpanded = false)
+        phase = FlowPhase.Settling(target, reopenExpanded = reopen)
         settleJob?.cancel()
         settleJob = scope.launch {
             FlowMotion.begin()
@@ -88,6 +91,8 @@ class FlowController(
                 FlowMotion.end()
             }
             if (session == token) {
+                // 落页后恢复展开态：面板从新页番茄球角落重新长出来
+                if (reopen) state.ballExpanded = true
                 phase = FlowPhase.Idle
                 settleJob = null
             }
@@ -97,7 +102,8 @@ class FlowController(
     /** 球开始横拖：若暂存区展开则先收回，记录待落页后重新展开 */
     fun beginDrag(startProgress: Float) {
         val token = ++session
-        val wasExpanded = state.ballExpanded
+        // 延续上一段落页后待恢复的展开态（切页动画中直接拖球）
+        val wasExpanded = state.ballExpanded || (phase as? FlowPhase.Settling)?.reopenExpanded == true
         val p = startProgress.coerceIn(0f, 1f)
         phase = FlowPhase.Dragging(p, wasExpanded)
         dragProgress = p

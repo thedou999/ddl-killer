@@ -2,6 +2,13 @@
 
 > 依据关系：`docs/spec-v1.md`（产品需求）与 Penpot 定稿（设计实现）共同构成依据，两者必须保持对齐；第一轮设计后的变化已回写 spec，发现漂移时同步修订，不以任一方旧版本压过另一方。
 
+## 本轮交互修正（2026-12-30 底栏切页保持展开）
+
+- [x] 点击底栏切换页面时与球横拖一致：若切页前暂存区展开，先随收拢动画收回，落页动画结束后在目标页重新展开；原本收起则保持收起
+  - `FlowController.onNavClick` 读取当前展开态/未完成 Settling 的 `reopenExpanded`，写入 `FlowPhase.Settling(target, reopenExpanded = reopen)`，落页动画完成后恢复 `ballExpanded=true`
+  - 切页动画中直接拖球时 `beginDrag` 延续待恢复的展开态，不会丢失重新展开
+  - 新增 `ShellUiTest.bottomNav_keepsStagingExpandedAfterSwitchLikeBallDrag`（展开态底栏切页后恢复展开；收起态切页后仍收起），仪器测试 8 项全绿
+
 ## 本轮状态机收口与产品决定（2026-12-30）
 
 - [x] **低风险状态机抽象：FLOW / Shell 状态机（`ui/flow/FlowController`）**

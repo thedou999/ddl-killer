@@ -87,4 +87,28 @@ class ShellUiTest {
             .fetchSemanticsNode().boundsInRoot
         assertEquals(labelBoundsBefore.height, labelBoundsAfter.height, 1f)
     }
+
+    @Test fun bottomNav_keepsStagingExpandedAfterSwitchLikeBallDrag() {
+        val state = fakeState()
+        state.ballExpanded = true
+        compose.setContent { DouTodoTheme { DouTodoShell(state) } }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("日历").performTouchInput { click() }
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        assertEquals(com.example.doutodo.ui.Tab.Calendar, state.tab)
+        assertTrue("底栏切页后展开态应恢复", state.ballExpanded)
+        compose.onNodeWithText("暂存区空\n长按拖入").assertExists()
+
+        // 收起后点底栏切页应保持收起
+        state.ballExpanded = false
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+        compose.onNodeWithText("项目").performTouchInput { click() }
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        assertEquals(com.example.doutodo.ui.Tab.Projects, state.tab)
+        assertFalse("原本收起时切页后仍收起", state.ballExpanded)
+    }
 }
