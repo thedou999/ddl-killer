@@ -148,8 +148,9 @@ private fun Shell(state: AppState) {
         }
 
         // 唯一暂存红球：圆心在页面接缝底栏上沿，x 随 flow 进度在左角↔右角移动（中央态露完整上半球）
+        // 拖拽悬停到球上与暂存区展开态共用同一放大态与弹簧动画
         val ballScale by animateFloatAsState(
-            targetValue = if (state.ballHover) 1.15f else 1f,
+            targetValue = if (state.ballHover || state.ballExpanded) 1.15f else 1f,
             animationSpec = spring(dampingRatio = Motion.SpringDamping, stiffness = Motion.SpringStiffness),
             label = "ballHoverScale"
         )

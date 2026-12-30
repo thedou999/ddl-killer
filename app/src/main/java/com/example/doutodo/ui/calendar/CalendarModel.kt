@@ -32,9 +32,13 @@ class CalendarIx {
     var dragStartRoot by mutableStateOf(Offset.Zero)
     var dragTotal by mutableStateOf(Offset.Zero)
     var dragPointer by mutableStateOf(Offset.Zero)
+    /** 长按点在源卡片内的偏移与源卡片尺寸（px），用于拖影保持手指锚点不瞬移 */
+    var dragGrab by mutableStateOf(Offset.Zero)
+    var dragSourceSize by mutableStateOf(androidx.compose.ui.geometry.Size.Zero)
     var previewStart by mutableStateOf<Int?>(null)
     var dropEdgeDir by mutableIntStateOf(0)
     val nodeRoots = mutableMapOf<String, Offset>()
+    val nodeSizes = mutableMapOf<String, androidx.compose.ui.geometry.Size>()
 
     // 已有块：选中 / 拖动 / 预选拉伸
     val blockRoots = mutableMapOf<String, Offset>()

@@ -79,6 +79,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -162,6 +163,9 @@ fun ProjectsScreen(state: AppState, scrollState: ScrollState = rememberScrollSta
     var dragTotal by remember { mutableStateOf(Offset.Zero) }
     var dragRootStart by remember { mutableStateOf(Offset.Zero) }
     var dragGhostW by remember { mutableStateOf(0f) }
+    var dragGhostH by remember { mutableStateOf(0f) }
+    // 长按点相对被拖项左上角的偏移：拖动全程保持在指尖下，避免拖影跳到右下
+    var dragGrab by remember { mutableStateOf(Offset.Zero) }
     var near by remember { mutableStateOf<String?>(null) }
     var edgeDir by remember { mutableIntStateOf(0) }
 
@@ -193,6 +197,8 @@ fun ProjectsScreen(state: AppState, scrollState: ScrollState = rememberScrollSta
         dragTotal = Offset.Zero
         dragRootStart = Offset.Zero
         dragGhostW = 0f
+        dragGhostH = 0f
+        dragGrab = Offset.Zero
         near = null
         edgeDir = 0
         snapLeft = null
@@ -494,6 +500,15 @@ fun ProjectsScreen(state: AppState, scrollState: ScrollState = rememberScrollSta
                         dragRootStart = down.position
                         dragTotal = Offset.Zero
                         dragGhostW = r?.width ?: dpPx(158f)
+                        dragGhostH = r?.height ?: dpPx(56f)
+                        dragGrab = if (r != null && r.width > 0f && r.height > 0f) {
+                            Offset(
+                                (down.position.x - r.left).coerceIn(0f, r.width),
+                                (down.position.y - r.top).coerceIn(0f, r.height),
+                            )
+                        } else {
+                            Offset(dragGhostW / 2f, dragGhostH / 2f)
+                        }
                         dragEntry = hit
                         near = null
                         edgeDir = 0
@@ -581,16 +596,27 @@ fun ProjectsScreen(state: AppState, scrollState: ScrollState = rememberScrollSta
                     contentAlignment = Alignment.Center
                 ) { PencilIcon() }
             }
-            // 跟手拖影（1.05）
+            // 跟手拖影（1.05）：以长按点为锚点，放大也围绕该锚点 → 手指下的相对位置不瞬移
             val de = dragEntry
             if (de != null) {
                 val wDp = with(density) { (dragGhostW / density.density).dp }
                 val ghostPadH = if (wDp < 130.dp) 8.dp else 12.dp
+                val originX = if (dragGhostW > 0f) (dragGrab.x / dragGhostW).coerceIn(0f, 1f) else 0.5f
+                val originY = if (dragGhostH > 0f) (dragGrab.y / dragGhostH).coerceIn(0f, 1f) else 0.5f
                 Box(
                     Modifier
-                        .offset { IntOffset((dragRootStart.x + dragTotal.x).roundToInt(), (dragRootStart.y + dragTotal.y).roundToInt()) }
+                        .offset {
+                            IntOffset(
+                                (dragRootStart.x + dragTotal.x - dragGrab.x).roundToInt(),
+                                (dragRootStart.y + dragTotal.y - dragGrab.y).roundToInt(),
+                            )
+                        }
                         .width(wDp)
-                        .graphicsLayer(scaleX = 1.05f, scaleY = 1.05f)
+                        .graphicsLayer(
+                            scaleX = 1.05f,
+                            scaleY = 1.05f,
+                            transformOrigin = TransformOrigin(originX, originY),
+                        )
                 ) {
                     EntryView(
                         state, de, { }, isDragged = false, reportBounds = false,

@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.unit.sp
 import com.example.doutodo.data.TaskItem
 import com.example.doutodo.ui.AppState
@@ -133,15 +134,23 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
     fun stagingDragModifier(t: TaskItem): Modifier {
         val key = "stage:${t.id}"
         return Modifier
-            .onGloballyPositioned { if (!FlowMotion.active) ix.nodeRoots[key] = it.positionInRoot() }
+            .onGloballyPositioned {
+                if (!FlowMotion.active) {
+                    ix.nodeRoots[key] = it.positionInRoot()
+                    ix.nodeSizes[key] = it.size.toSize()
+                }
+            }
             .pointerInput(t.id, sel) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { local ->
                         val root = ix.nodeRoots[key] ?: Offset.Zero
+                        val size = ix.nodeSizes[key] ?: androidx.compose.ui.geometry.Size.Zero
                         ix.dragTask = t
                         ix.dragStartRoot = root + local
                         ix.dragTotal = Offset.Zero
                         ix.dragPointer = ix.dragStartRoot
+                        ix.dragGrab = local
+                        ix.dragSourceSize = size
                         ix.previewStart = computePlacement(ix.dragPointer)
                         ix.dropEdgeDir = 0
                     },
@@ -303,8 +312,12 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
                             val vpt = (ix.viewport.top - ix.calendarOrigin.y - scroll.value) / dd
                             yDpVal = vpt + yDp(psNow.toFloat()) + 2f
                         } else {
-                            xDp = (ix.dragPointer.x - ix.calendarOrigin.x) / dd - 50.5f
-                            yDpVal = (ix.dragPointer.y - ix.calendarOrigin.y) / dd - 19f
+                            val srcW = ix.dragSourceSize.width.coerceAtLeast(1f)
+                            val srcH = ix.dragSourceSize.height.coerceAtLeast(1f)
+                            val grabX = (ix.dragGrab.x / srcW).coerceIn(0f, 1f) * 101f
+                            val grabY = (ix.dragGrab.y / srcH).coerceIn(0f, 1f) * 38f
+                            xDp = (ix.dragPointer.x - ix.calendarOrigin.x) / dd - grabX
+                            yDpVal = (ix.dragPointer.y - ix.calendarOrigin.y) / dd - grabY
                         }
                         IntOffset((xDp * dd).roundToInt(), (yDpVal * dd).roundToInt())
                     }
@@ -477,15 +490,6 @@ private fun Timeline(
                                 HALF_LINE, Offset(x0, y + hourPx / 2),
                                 Offset(size.width, y + hourPx / 2), strokeWidth = 1.dp.toPx()
                             )
-                        }
-                    }
-                    if (state.selectedDate == LocalDate.now()) {
-                        val now = LocalTime.now()
-                        val nowMin = now.hour * 60 + now.minute
-                        if (nowMin in WINDOW_START..WINDOW_END) {
-                            val y = (nowMin - WINDOW_START) / 60f * hourPx
-                            drawLine(Ink, Offset(x0, y), Offset(size.width, y), strokeWidth = 2.dp.toPx())
-                            drawCircle(Ink, radius = 4.dp.toPx(), center = Offset(x0, y))
                         }
                     }
                 }
@@ -725,6 +729,19 @@ private fun Timeline(
                             color = GreyMid, textAlign = TextAlign.End,
                             modifier = Modifier.offset(y = hintYDp.dp).width(37.dp)
                         )
+                    }
+                }
+                // 现在线画在所有任务块/预览之上，避免被任务块遮盖
+                if (state.selectedDate == LocalDate.now()) {
+                    val now = LocalTime.now()
+                    val nowMin = now.hour * 60 + now.minute
+                    if (nowMin in WINDOW_START..WINDOW_END) {
+                        val nowY = (nowMin - WINDOW_START) / 60f * hourPx
+                        Canvas(Modifier.matchParentSize()) {
+                            val x0 = lineX.toPx()
+                            drawLine(Ink, Offset(x0, nowY), Offset(size.width, nowY), strokeWidth = 2.dp.toPx())
+                            drawCircle(Ink, radius = 4.dp.toPx(), center = Offset(x0, nowY))
+                        }
                     }
                 }
                 // 现在时间标签：线上方 6
