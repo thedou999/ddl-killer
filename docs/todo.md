@@ -54,12 +54,22 @@
   - 快照事务：`Repository.save` 在单个 Room 事务内整包替换领域表（小数据/少实体阶段的取舍；规模扩大后改增量 DAO）
   - 实测（Pixel_8 模拟器）：清数据启动自动写入 3 项目/14 任务/6 块；日历块点按完成、项目页新建任务 PersistTest 后 force-stop/重启仍在且 UI 可见
   - 单测：`PersistenceTest`（snapshot/restore、实体映射往返保序、commit 回调、restore 不触发提交）全部通过
-  - 未做：UI 瞬态（tab/selectedDate）持久化、数据库迁移测试、Room 仪器测试、后台/进程被杀瞬间写入兜底
-- [ ] **P0 真机性能验证与 FLOW 收尾**
-  - 真机 Macrobenchmark（FrameTimingMetric）/Perfetto 验证；模拟器 release 已知剩 GPU draw 瓶颈（Slow UI 已 0）
-  - FLOW 状态机收敛：拖拽中底栏选中态、手势互斥、阈值/速度参数、offscreen 语义树隔离
-- [ ] **P0 状态机与测试补齐**
-  - 页面/拖拽/FLOW 会话统一状态源；配置变更与进程恢复；补 Compose UI 交互回归测试
+  - 后续已补：UI 瞬态（tab/selectedDate）持久化、Room 仪器测试、后台 flush；仍未做数据库迁移测试
+- [x] **P0 FLOW 收尾（本轮完成代码项）**
+  - `ui/flow/FlowModel.kt`：拖拽进度、落页目标判定（0.5 阈值 + 600dp/s 轻扫速度阈值 + 最小 8% 屏宽位移防误触）、`tabForProgress` 纯逻辑可单测（`FlowModelTest` 6 项）
+  - MainActivity 接入 `VelocityTracker` + `FlowModel`：快扫可切页，慢拖按阈值；手势 `pointerInput(widthPx)` 避免球展开态/切页时被取消
+  - 底栏选中态：`snapshotFlow` 读取 flow/dragProgress 跨过 0.5 时切换 `navTab`，拖拽与切页动画中高亮跟随视觉页面，不逐帧重组
+  - offscreen 语义隔离：非当前 tab 页面 `clearAndSetSemantics {}`，uiautomator 验证恢复日历页时项目页语义（如“设置”）不再出现在树中
+  - 手势互斥保留：表单/拖拽/展开收起与球拖动边界按既有规则；展开态切页现为收回→落页→重展
+- [ ] **P0 真机性能验证**
+  - 真机 Macrobenchmark（FrameTimingMetric）/Perfetto 验证；模拟器 release 已知剩 GPU draw 瓶颈（Slow UI 已 0）；当前无真机设备（仅 emulator-5554）
+- [x] **P0 状态机与测试补齐（本轮可落地部分）**
+  - UI 瞬态持久化：`UiPrefs`（tab/selectedDate）存 Room meta 表，`AppRepository.loadUiPrefs/saveUiPrefs`；`AppViewModel` 加载后恢复并用 `snapshotFlow` 持续保存；实测切日历后 force-stop 重启仍停在日历页
+  - 进程被杀写入兜底：`AppViewModel.flushNow()` 在 `MainActivity.onStop` 同步刷领域快照 + UI prefs（写锁串行）
+  - Room 仪器测试：`AppRepositoryInstrumentedTest`（快照往返、空库不重灌、UI prefs 往返且不被领域保存覆盖）
+  - Compose UI 回归测试：`ShellUiTest`（底栏日历/项目切换、点项目盒标题展开/收起；注意合并节点中心会落到任务行，用未合并 Text 节点点标题区）
+  - 单测/仪器测试全绿：`testDebugUnitTest` + `connectedDebugAndroidTest` 6/6
+  - 仍未做：页面/拖拽/FLOW 全量单一状态机（目前 FlowModel 纯逻辑 + 各页面局部手势状态）、数据库 v1→v2 迁移测试（尚无新 schema 变更）、配置变更/进程重建的自动化测试
 - [ ] **P1 日历遗留功能**
   - CAL-02 时间轴放大升桶、块点按编辑、翻周手势（复用 `CalendarModel`/`CalendarIx`）
 - [ ] **P1 可访问性与动效收敛**

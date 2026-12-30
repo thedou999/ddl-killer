@@ -3,6 +3,7 @@ package com.example.doutodo.data
 import androidx.room.withTransaction
 import com.example.doutodo.data.local.AppDatabase
 import com.example.doutodo.data.local.MetaEntity
+import java.time.LocalDate
 
 /**
  * 垂直切片阶段的快照仓储：每次提交在一个 Room 事务里整包替换领域表。
@@ -50,7 +51,19 @@ class AppRepository(private val db: AppDatabase) {
         }
     }
 
+    suspend fun loadUiPrefs(): UiPrefs = UiPrefs(
+        tabIndex = dao.meta(KEY_TAB)?.toIntOrNull()?.coerceIn(0, 1) ?: 0,
+        selectedDateEpochDay = dao.meta(KEY_SELECTED_DATE)?.toLongOrNull() ?: LocalDate.now().toEpochDay(),
+    )
+
+    suspend fun saveUiPrefs(prefs: UiPrefs) {
+        dao.putMeta(MetaEntity(KEY_TAB, prefs.tabIndex.coerceIn(0, 1).toString()))
+        dao.putMeta(MetaEntity(KEY_SELECTED_DATE, prefs.selectedDateEpochDay.toString()))
+    }
+
     companion object {
         private const val KEY_SEEDED = "seeded"
+        private const val KEY_TAB = "ui.tab"
+        private const val KEY_SELECTED_DATE = "ui.selectedDate"
     }
 }

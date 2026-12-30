@@ -5,16 +5,22 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.doutodo.data.AppRepository
 import com.example.doutodo.data.AppSnapshot
+import com.example.doutodo.data.UiPrefs
 import com.example.doutodo.data.local.AppDatabase
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 /**
@@ -31,8 +37,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val state = AppState(onCommit = { snapshot -> saveChannel.trySend(snapshot) })
     var ready by mutableStateOf(false)
         private set
+    private val prefsReady = CompletableDeferred<Unit>()
 
     init {
+        // tab / selectedDate 的持久化与领域快照分开存 meta 表；加载完成前不写，避免覆盖旧值
+        viewModelScope.launch {
+            prefsReady.await()
+            snapshotFlow {
+                UiPrefs(
+                    tabIndex = if (state.tab == Tab.Calendar) 1 else 0,
+                    selectedDateEpochDay = state.selectedDate.toEpochDay(),
+                )
+            }.collectLatest { prefs ->
+                writeMutex.withLock {
+                    runCatching { repository.saveUiPrefs(prefs) }
+                        .onFailure { Log.e(TAG, "save ui prefs failed", it) }
+                }
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             for (snapshot in saveChannel) {
                 writeMutex.withLock {
@@ -55,12 +77,40 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     seed
                 }
+                val prefs = withContext(Dispatchers.IO) {
+                    writeMutex.withLock { repository.loadUiPrefs() }
+                }
                 state.restore(snapshot)
+                state.tab = if (prefs.tabIndex == 1) Tab.Calendar else Tab.Projects
+                state.selectedDate = LocalDate.ofEpochDay(prefs.selectedDateEpochDay)
                 ready = true
+                prefsReady.complete(Unit)
             } catch (t: Throwable) {
                 Log.e(TAG, "load snapshot failed; falling back to in-memory seed", t)
                 state.restore(fakeState().snapshot())
                 ready = true
+                prefsReady.complete(Unit)
+            }
+        }
+    }
+
+    /**
+     * Activity 进入后台时同步刷一次最新状态（微小数据量，Room 事务很快），
+     * 避免刚操作完就进程被杀时异步 channel 尚未来得及落盘。
+     */
+    fun flushNow() {
+        if (!ready) return
+        val snapshot = state.snapshot()
+        val prefs = UiPrefs(
+            tabIndex = if (state.tab == Tab.Calendar) 1 else 0,
+            selectedDateEpochDay = state.selectedDate.toEpochDay(),
+        )
+        runBlocking(Dispatchers.IO) {
+            writeMutex.withLock {
+                runCatching {
+                    repository.save(snapshot)
+                    repository.saveUiPrefs(prefs)
+                }.onFailure { Log.e(TAG, "flush snapshot failed", it) }
             }
         }
     }

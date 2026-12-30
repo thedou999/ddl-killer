@@ -3,6 +3,7 @@ package com.example.doutodo
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Animatable
@@ -13,11 +14,15 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.IntOffset
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -44,6 +49,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -68,27 +74,35 @@ import com.example.doutodo.ui.theme.Ink
 import com.example.doutodo.ui.theme.Motion
 import com.example.doutodo.ui.theme.Tx
 import com.example.doutodo.ui.theme.White
-import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.doutodo.ui.flow.FlowModel
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 class MainActivity : ComponentActivity() {
+    private val vm: AppViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             DouTodoTheme {
-                val vm: AppViewModel = viewModel()
                 if (vm.ready) {
-                    Shell(vm.state)
+                    DouTodoShell(vm.state)
                 } else {
                     Box(Modifier.fillMaxSize().background(White))
                 }
             }
         }
     }
+
+    override fun onStop() {
+        super.onStop()
+        // 进入后台时同步刷一次，降低刚操作完即被系统杀进程导致丢最后状态的概率
+        vm.flushNow()
+    }
 }
 
 @Composable
-private fun Shell(state: AppState) {
+fun DouTodoShell(state: AppState) {
     val navInset = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
     // 页面级状态提升到 Shell：两页常驻并排，切换 tab / 球拖动切页都不丢滚动与手势态
     val calendarIx = remember { CalendarIx() }
@@ -100,6 +114,17 @@ private fun Shell(state: AppState) {
     val flow = remember { Animatable(if (state.tab == Tab.Calendar) 1f else 0f, Float.VectorConverter) }
     // >=0 表示球拖动中（直接跟手），-1 表示使用 flow 动画值；仅图层/placement/draw 读取
     var dragProgress by remember { mutableFloatStateOf(-1f) }
+    // 底栏选中态：拖动/切页动画跨过 0.5 时随视觉页面切换，不必等松手再跳变
+    var navTab by remember { mutableStateOf(state.tab) }
+    LaunchedEffect(Unit) {
+        snapshotFlow {
+            val p = if (dragProgress >= 0f) dragProgress else flow.value
+            FlowModel.tabForProgress(p)
+        }.distinctUntilChanged().collect { navTab = it }
+    }
+
+    val density = LocalDensity.current
+    val flingThresholdPxPerSec = with(density) { FlowModel.FlingThresholdDpPerSec.dp.toPx() }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(White)) {
         val widthPx = with(LocalDensity.current) { maxWidth.toPx() }
@@ -129,19 +154,24 @@ private fun Shell(state: AppState) {
             // 双页常驻：项目页在左、日历页在右，以图层平移切换（不改布局/不重组页面）
             Box(Modifier.weight(1f).fillMaxWidth().statusBarsPadding().clipToBounds()) {
                 // 页面顺序：日历在左、项目在右；球心 x=width*p 正好是两页接缝
+                val showCalendar = state.tab == Tab.Calendar
                 Box(
-                    Modifier.fillMaxSize().graphicsLayer {
-                        val p = if (dragProgress >= 0f) dragProgress else flow.value
-                        translationX = -size.width * (1f - p)
-                        alpha = if (p <= 0f) 0f else 1f
-                    }
+                    Modifier.fillMaxSize()
+                        .then(if (!showCalendar) Modifier.clearAndSetSemantics {} else Modifier)
+                        .graphicsLayer {
+                            val p = if (dragProgress >= 0f) dragProgress else flow.value
+                            translationX = -size.width * (1f - p)
+                            alpha = if (p <= 0f) 0f else 1f
+                        }
                 ) { CalendarScreen(state, calendarIx, calendarScroll) }
                 Box(
-                    Modifier.fillMaxSize().graphicsLayer {
-                        val p = if (dragProgress >= 0f) dragProgress else flow.value
-                        translationX = size.width * p
-                        alpha = if (p >= 1f) 0f else 1f
-                    }
+                    Modifier.fillMaxSize()
+                        .then(if (showCalendar) Modifier.clearAndSetSemantics {} else Modifier)
+                        .graphicsLayer {
+                            val p = if (dragProgress >= 0f) dragProgress else flow.value
+                            translationX = size.width * p
+                            alpha = if (p >= 1f) 0f else 1f
+                        }
                 ) { ProjectsScreen(state, projectsScroll) }
             }
             Spacer(Modifier.height(57.dp + navInset))
@@ -198,17 +228,26 @@ private fun Shell(state: AppState) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 val slop = viewConfiguration.touchSlop
+                                val velocityTracker = VelocityTracker()
+                                velocityTracker.addPosition(down.uptimeMillis, down.position)
                                 var dragging = false
                                 var moved = false
                                 var startP = 0f
                                 while (true) {
                                     val ev = awaitPointerEvent()
                                     val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                    velocityTracker.addPosition(ch.uptimeMillis, ch.position)
                                     if (!ch.pressed) {
                                         if (dragging) {
                                             val upDx = ch.position.x - down.position.x
-                                            val finalP = (startP + upDx / widthPx).coerceIn(0f, 1f)
-                                            val target = if (finalP >= 0.5f) Tab.Calendar else Tab.Projects
+                                            val finalP = FlowModel.progressForDrag(startP, upDx, widthPx)
+                                            val target = FlowModel.resolveTarget(
+                                                startProgress = startP,
+                                                dxPx = upDx,
+                                                widthPx = widthPx,
+                                                velocityXpxPerSec = velocityTracker.calculateVelocity().x,
+                                                flingThresholdPxPerSec = flingThresholdPxPerSec,
+                                            )
                                             val reopen = reopenAfterSettle
                                             reopenAfterSettle = false
                                             dragBegan = false
@@ -250,7 +289,7 @@ private fun Shell(state: AppState) {
                                         }
                                     } else {
                                         ch.consume()
-                                        dragProgress = (startP + dx / widthPx).coerceIn(0f, 1f)
+                                        dragProgress = FlowModel.progressForDrag(startP, dx, widthPx)
                                     }
                                 }
                             }
@@ -276,8 +315,8 @@ private fun Shell(state: AppState) {
         ) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(BorderDefault))
             Row(Modifier.fillMaxWidth().height(56.dp)) {
-                NavItem("日历", state.tab == Tab.Calendar, Modifier.weight(1f)) { switchTo(Tab.Calendar) }
-                NavItem("项目", state.tab == Tab.Projects, Modifier.weight(1f)) { switchTo(Tab.Projects) }
+                NavItem("日历", navTab == Tab.Calendar, Modifier.weight(1f)) { switchTo(Tab.Calendar) }
+                NavItem("项目", navTab == Tab.Projects, Modifier.weight(1f)) { switchTo(Tab.Projects) }
             }
         }
     }

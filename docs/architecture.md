@@ -27,7 +27,7 @@ ui/AppViewModel.kt            App 级 ViewModel + 持久化协调
 ## 2. 状态归属
 
 - **领域数据**（`projects/tasks/blocks/staged/expandedProjects` + 排序 `leftKeys/rightKeys/taskOrder`）与**跨屏 UI 状态**（`tab/selectedDate/ballExpanded/hideBall/ballHover/placingTaskId`）在 `AppState`；`AppViewModel` 负责启动加载 + 首启示例 + 提交落库，UI 仍只依赖 `AppState` 原接口。
-- **持久化边界**：`AppState` 提供 `snapshot()/restore()/commit()`；UI 在用户级操作完成时调用 `commit()`（表单保存、块完成/移动/拉伸、拖拽松手/删除、展开收起、暂存变更），拖拽过程实时改内存列表但不写库。ViewModel 用 conflated Channel（只保留最新快照）+ Mutex 在 IO 线程串行保存；首次无 meta 时 seed 一次并写入 `seeded=1`，之后空数据也不会重灌。仓库目前为小数据取舍做事务内整包替换；数据量变大再换增量 DAO/局部更新。`tab/selectedDate` 等 UI 瞬态目前不持久化。
+- **持久化边界**：`AppState` 提供 `snapshot()/restore()/commit()`；UI 在用户级操作完成时调用 `commit()`（表单保存、块完成/移动/拉伸、拖拽松手/删除、展开收起、暂存变更），拖拽过程实时改内存列表但不写库。ViewModel 用 conflated Channel（只保留最新快照）+ Mutex 在 IO 线程串行保存；首次无 meta 时 seed 一次并写入 `seeded=1`，之后空数据也不会重灌。仓库目前为小数据取舍做事务内整包替换；数据量变大再换增量 DAO/局部更新。`tab/selectedDate` 存 meta 表（`UiPrefs` + `snapshotFlow` 监听），`MainActivity.onStop` 调用 `flushNow()` 同步刷最新快照与 prefs。
 - **页面级瞬态/手势状态**提升到 Shell 持有：
   - `CalendarIx`（viewport、当前拖拽/选中/拉伸/块坐标等）
   - `calendarScroll`、`projectsScroll`（切 tab 不丢滚动位置；为 FLOW-01 双页常驻预留）
@@ -49,12 +49,12 @@ ui/AppViewModel.kt            App 级 ViewModel + 持久化协调
 
 - release 构建：`assembleRelease`（R8 全量；不要加 `optimization.packageScope`，会触发类不可访问崩溃），`AndroidManifest.xml` 保留 `<profileable android:shell="true"/>` 供 gfxinfo/Perfetto 采样。
 - 模拟器 Pixel_8：release 下展开/收起项目页 janky ~3%，日历页解耦后 ~3–5%（debug 会放大 3–4 倍，不能直接作为结论）。
-- 单元测试：`app/src/test/.../CalendarModelTest.kt`（吸附/碰撞/让位算法、14h 窗口常量、周日映射）、`AppStateTest.kt`（项目内排序、暂存移动语义、`placeBlock` 独立性、时长下限）。
+- 单元测试：`app/src/test/.../CalendarModelTest.kt`、`AppStateTest.kt`、`PersistenceTest.kt`、`FlowMotionTest.kt`、`FlowModelTest.kt`；仪器测试：`app/src/androidTest/.../AppRepositoryInstrumentedTest.kt`（Room 内存库往返）、`ShellUiTest.kt`（底栏切换 / 项目盒展开收起）；命令：`./gradlew testDebugUnitTest connectedDebugAndroidTest`。
 - 手势/动画回归仍需模拟器实测（screenrecord/截图/uiautomator）。
 
 ## 5. 扩展路线
 
-- **FLOW-01 球拖动切页（已实现）**：Shell 双页常驻并排（项目页左/日历页右），`graphicsLayer.translationX` 在图层次读 `flow`/`dragProgress`；球唯一覆盖层 x=width*progress、gaze 36→-36；松手按 UP 坐标阈值 0.5 切页或回弹；切页保留两页状态。后续可把手势互斥规则进一步收敛到 Flow 状态机。
+- **FLOW-01 球拖动切页（已实现）**：Shell 双页常驻并排（项目页左/日历页右），`graphicsLayer.translationX` 在图层次读 `flow`/`dragProgress`；球唯一覆盖层 x=width*progress、gaze 36→-36；落页目标由 `FlowModel.resolveTarget`（0.5 阈值 / 600dp/s 轻扫 / 最小 8% 屏宽位移）决定；底栏选中态由 `snapshotFlow` 跨 0.5 时更新；非当前页 `clearAndSetSemantics {}` 隔离无障碍；展开态横拖按「收回→落页→重展」处理。
 - **CAL-02 时间轴缩放**：缩放只改时间轴几何参数，不改 Timeline 外层；升桶渲染已抽离在 `CalBlockView`，按缩放后的块高映射桶。
 - **大列表**：项目页两列改 Lazy，bounds 只跟踪可见项；每帧失效节点数设预算。
 - **持久化（已接入 v1）**：Room schema v1 已导出至 `app/schemas/`；`AppRepository` 负责快照事务读写；下一步需要数据库迁移策略、Room 仪器测试、UI 瞬态（tab/日期）恢复与真机 Macrobenchmark/Perfetto 基线。
