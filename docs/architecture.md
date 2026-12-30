@@ -42,7 +42,7 @@ ui/AppViewModel.kt            App 级 ViewModel + 持久化协调
 4. **不要用 `requiredWidth` 做溢出**：默认居中会把内容整体左移；需要固定宽溢出时用 `wrapContentWidth(Alignment.Start, unbounded = true) + requiredWidth`。
 5. **共享动画件**：新面板/进度动画使用 `ui/motion` 下的 `rememberExpandProgress`、`AnimatedPanelBox`、`PanelSpec`、`animatedHorizontalPadding`；不要在各 Screen 复制私有实现。
 6. **弹簧动画按需挂载**：`LookaheadScope + animateBounds` 仅在拖拽 `dragActive` 时通过 `boundsFactory` 返回；展开/收起不启用弹簧。可拖拽列表项必须有稳定 `key(...)`。
-7. **bounds 只读回调**：拖拽命中 `bounds` 用普通 `HashMap`（不参与组合、无 Snapshot 通知），每帧由 `onGloballyPositioned` 更新以保证收起/展开后的命中正确，不要在动画期间跳过导致终态坐标过期。
+7. **几何一律用页内坐标**：`PageGeometry` 保存页面根 `LayoutCoordinates`，所有 `onGloballyPositioned` 用 `positionInRoot() - pageGeometry.origin()` 写入页内坐标（项目页 `bounds` 普通 `HashMap`，日历页 viewport/blockRoots/nodeRoots 同）；禁止缓存 `positionInRoot` 绝对坐标或把页面根位置写进 Snapshot state（FLOW 图层平移会改变 root 坐标且触发重组）。`FlowMotion.deferGeometryUpdates` 仅在纯页间平移（无页内布局动画）时为 true 才跳过高频几何回调；`rememberExpandProgress` 等页内布局动画必须 `beginLayout/endLayout`，否则 FLOW 后 bounds 会停在旧布局。
 8. **暂存球/面板互斥规则**：表单打开 `hideBall=true`；球悬停放大仅在收起态且 `near=="ball"`；拖拽/表单/展开状态由 `AppState` + 各 Screen 手势入口保护（`allowToggle = dragEntry == null` 等）。
 
 ## 4. 性能基线与验证

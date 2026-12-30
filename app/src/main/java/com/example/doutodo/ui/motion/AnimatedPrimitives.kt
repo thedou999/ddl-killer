@@ -40,10 +40,17 @@ object PanelSpec {
 fun rememberExpandProgress(expanded: Boolean): Animatable<Float, AnimationVector1D> {
     val progress = remember { Animatable(if (expanded) 1f else 0f, Float.VectorConverter) }
     LaunchedEffect(expanded) {
-        progress.animateTo(
-            targetValue = if (expanded) 1f else 0f,
-            animationSpec = tween(Motion.Emphasized, easing = Motion.EaseOutStandard)
-        )
+        val target = if (expanded) 1f else 0f
+        if (progress.value == target) return@LaunchedEffect
+        FlowMotion.beginLayout()
+        try {
+            progress.animateTo(
+                targetValue = target,
+                animationSpec = tween(Motion.Emphasized, easing = Motion.EaseOutStandard)
+            )
+        } finally {
+            FlowMotion.endLayout()
+        }
     }
     return progress
 }

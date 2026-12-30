@@ -105,6 +105,7 @@ import com.example.doutodo.ui.components.ProjectChips
 import com.example.doutodo.ui.components.TaskCardView
 import com.example.doutodo.ui.motion.AnimatedPanelBox
 import com.example.doutodo.ui.motion.FlowMotion
+import com.example.doutodo.ui.motion.PageGeometry
 import com.example.doutodo.ui.motion.PanelSpec
 import com.example.doutodo.ui.motion.rememberExpandProgress
 import com.example.doutodo.ui.theme.BallRed
@@ -155,10 +156,10 @@ fun ProjectsScreen(state: AppState, scrollState: ScrollState = rememberScrollSta
         }
     }
 
-    val scrollState = rememberScrollState()
     // 普通 HashMap：bounds 只在手势回调里读取，不参与组合；避免展开/收起逐帧布局变化时写 SnapshotStateMap 触发快照通知
     val bounds = remember { mutableMapOf<String, Rect>() }
-    var containerPos by remember { mutableStateOf(Offset.Zero) }
+    // 页面坐标原点引用：不进入 Snapshot 状态，避免 FLOW 平移时每帧写 state 触发重组
+    val pageGeometry = remember { PageGeometry() }
     var dragEntry by remember { mutableStateOf<Entry?>(null) }
     var dragTotal by remember { mutableStateOf(Offset.Zero) }
     var dragRootStart by remember { mutableStateOf(Offset.Zero) }
@@ -217,8 +218,7 @@ fun ProjectsScreen(state: AppState, scrollState: ScrollState = rememberScrollSta
         Modifier
             .fillMaxSize()
             .background(White)
-            .onGloballyPositioned { if (FlowMotion.active) return@onGloballyPositioned
-            containerPos = it.positionInRoot() }
+            .onGloballyPositioned { pageGeometry.root = it }
     ) {
         val density = LocalDensity.current
         val maxWPx = with(density) { maxWidth.toPx() }
@@ -557,7 +557,7 @@ fun ProjectsScreen(state: AppState, scrollState: ScrollState = rememberScrollSta
                 }
                 Spacer(Modifier.height(59.dp))
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    ProjectsContent(state, dragEntry, near, bounds, containerPos, scrollState)
+                    ProjectsContent(state, dragEntry, near, bounds, { pageGeometry.origin() }, scrollState)
                 }
             }
             // 右下角加号（56，浅灰底，十字 20×20 线宽 3）
@@ -747,7 +747,7 @@ private fun EntryView(
     isDragged: Boolean = false,
     reportBounds: Boolean = true,
     onBounds: (String, Rect) -> Unit = { _, _ -> },
-    containerPos: Offset = Offset.Zero,
+    pageOrigin: () -> Offset = { Offset.Zero },
     padH: Dp = 12.dp,
     padHProvider: (() -> Dp)? = null,
     taskRowModifierFor: (TaskItem) -> Modifier = { Modifier },
@@ -760,9 +760,9 @@ private fun EntryView(
         layoutModifier
             .then(if (isDragged && e is Entry.Proj) Modifier.graphicsLayer(alpha = 0.55f) else Modifier)
             .onGloballyPositioned { coords ->
-                if (FlowMotion.active) return@onGloballyPositioned
+                if (FlowMotion.deferGeometryUpdates) return@onGloballyPositioned
                 if (reportBounds) {
-                    val p = coords.positionInRoot() - containerPos
+                    val p = coords.positionInRoot() - pageOrigin()
                     onBounds(entryKey(e), Rect(p, p + Offset(coords.size.width.toFloat(), coords.size.height.toFloat())))
                 }
             }
@@ -801,7 +801,7 @@ private fun EntryView(
 private fun TwoColumns(
     state: AppState, onTaskClick: (String) -> Unit,
     dragEntry: Entry?, near: String?,
-    bounds: MutableMap<String, Rect>, containerPos: Offset,
+    bounds: MutableMap<String, Rect>, pageOrigin: () -> Offset,
     scrollState: ScrollState,
     boundsModifier: () -> Modifier,
     modifier: Modifier = Modifier,
@@ -828,14 +828,14 @@ private fun TwoColumns(
             EntryView(
                 state, e, onTaskClick,
                 isDragged = isSource,
-                onBounds = { k, r -> bounds[k] = r }, containerPos = containerPos,
+                onBounds = { k, r -> bounds[k] = r }, pageOrigin = pageOrigin,
                 padH = 12.dp,
                 padHProvider = padHProvider,
                 taskRowModifierFor = { t ->
                     Modifier
                         .onGloballyPositioned { coords ->
-                            if (FlowMotion.active) return@onGloballyPositioned
-                            val p = coords.positionInRoot() - containerPos
+                            if (FlowMotion.deferGeometryUpdates) return@onGloballyPositioned
+                            val p = coords.positionInRoot() - pageOrigin()
                             bounds["task:${t.id}"] =
                                 Rect(p, p + Offset(coords.size.width.toFloat(), coords.size.height.toFloat()))
                         }
@@ -910,7 +910,7 @@ private fun ProjectsExpandLayout(
 @Composable
 private fun ProjectsContent(
     state: AppState, dragEntry: Entry?, near: String?,
-    bounds: MutableMap<String, Rect>, containerPos: Offset,
+    bounds: MutableMap<String, Rect>, pageOrigin: () -> Offset,
     scrollState: ScrollState
 ) {
     // 暂存区展开/收起：progress 只在测量阶段读取，组合阶段不订阅 → 动画期间零重组
@@ -944,8 +944,8 @@ private fun ProjectsContent(
         val taskBoundsModifier: (TaskItem) -> Modifier = { tt ->
             Modifier
                 .onGloballyPositioned { coords ->
-                    if (FlowMotion.active) return@onGloballyPositioned
-                    val p0 = coords.positionInRoot() - containerPos
+                    if (FlowMotion.deferGeometryUpdates) return@onGloballyPositioned
+                    val p0 = coords.positionInRoot() - pageOrigin()
                     bounds["task:${tt.id}"] =
                         Rect(p0, p0 + Offset(coords.size.width.toFloat(), coords.size.height.toFloat()))
                 }
@@ -954,8 +954,8 @@ private fun ProjectsContent(
         val projectBoundsModifier: (Project) -> Modifier = { pp ->
             Modifier
                 .onGloballyPositioned { coords ->
-                    if (FlowMotion.active) return@onGloballyPositioned
-                    val p0 = coords.positionInRoot() - containerPos
+                    if (FlowMotion.deferGeometryUpdates) return@onGloballyPositioned
+                    val p0 = coords.positionInRoot() - pageOrigin()
                     bounds["proj:${pp.id}"] =
                         Rect(p0, p0 + Offset(coords.size.width.toFloat(), coords.size.height.toFloat()))
                 }
@@ -980,7 +980,7 @@ private fun ProjectsContent(
             columns = {
                 TwoColumns(
                     state, { }, dragEntry, near,
-                    bounds, containerPos, scrollState, boundsFactory,
+                    bounds, pageOrigin, scrollState, boundsFactory,
                     Modifier.fillMaxHeight().fillMaxWidth(),
                     startPadding = 0.dp, endPadding = 16.dp,
                     gapProvider = animGap, padHProvider = animPad

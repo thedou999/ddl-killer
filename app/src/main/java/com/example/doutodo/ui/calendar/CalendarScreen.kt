@@ -79,6 +79,7 @@ import com.example.doutodo.ui.ball.StagingContent
 import com.example.doutodo.ui.components.CalBlockView
 import com.example.doutodo.ui.motion.AnimatedPanelBox
 import com.example.doutodo.ui.motion.FlowMotion
+import com.example.doutodo.ui.motion.PageGeometry
 import com.example.doutodo.ui.motion.PanelSpec
 import com.example.doutodo.ui.motion.animatedHorizontalPadding
 import com.example.doutodo.ui.motion.rememberExpandProgress
@@ -113,6 +114,7 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
     val sel = state.selectedDate
     val density = LocalDensity.current
     val hourPx = with(density) { HOUR_H.toPx() }
+    val pageGeometry = remember { PageGeometry() }
 
     fun yDp(min: Float): Float = (min - WINDOW_START) / 60f * HOUR_H.value
 
@@ -134,8 +136,8 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
         val key = "stage:${t.id}"
         return Modifier
             .onGloballyPositioned {
-                if (!FlowMotion.active) {
-                    ix.nodeRoots[key] = it.positionInRoot()
+                if (!FlowMotion.deferGeometryUpdates) {
+                    ix.nodeRoots[key] = pageGeometry.local(it)
                     ix.nodeSizes[key] = it.size.toSize()
                 }
             }
@@ -203,7 +205,7 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
         Modifier
             .fillMaxSize()
             .background(White)
-            .onGloballyPositioned { if (!FlowMotion.active) ix.calendarOrigin = it.positionInRoot() }
+            .onGloballyPositioned { pageGeometry.root = it }
     ) {
         val fullWidth = maxWidth
         Column(Modifier.fillMaxSize()) {
@@ -249,7 +251,7 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
                 progress = { expand.value },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 timeline = {
-                    Timeline(state, ix, scroll, placingId = state.placingTaskId, hourPx = hourPx, fullWidth = fullWidth, progress = { expand.value })
+                    Timeline(state, ix, scroll, pageGeometry, placingId = state.placingTaskId, hourPx = hourPx, fullWidth = fullWidth, progress = { expand.value })
                 },
                 panel = {
                     AnimatedPanelBox(
@@ -270,11 +272,10 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
         // 拖入放置浮层：预览双弧线 + 分钟提示 + 拖影
         val dragTask = ix.dragTask
         if (dragTask != null) {
-            val origin = ix.calendarOrigin
             val vp = ix.viewport
             val d = density.density
-            val vpLeftDp = (vp.left - origin.x) / d
-            val vpTopDp = (vp.top - origin.y - scroll.value) / d
+            val vpLeftDp = vp.left / d
+            val vpTopDp = (vp.top - scroll.value) / d
             val blockXdp = 44f
             val timelineWDp = vp.width / d
             val blockWdp = timelineWDp - blockXdp - 8f
@@ -305,18 +306,18 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
                         val xDp: Float
                         val yDpVal: Float
                         if (psNow != null) {
-                            val vpl = (ix.viewport.left - ix.calendarOrigin.x) / dd
+                            val vpl = ix.viewport.left / dd
                             val tw = ix.viewport.width / dd
                             xDp = vpl + blockXdp + (tw - blockXdp - 8f - 101f) / 2f
-                            val vpt = (ix.viewport.top - ix.calendarOrigin.y - scroll.value) / dd
+                            val vpt = (ix.viewport.top - scroll.value) / dd
                             yDpVal = vpt + yDp(psNow.toFloat()) + 2f
                         } else {
                             val srcW = ix.dragSourceSize.width.coerceAtLeast(1f)
                             val srcH = ix.dragSourceSize.height.coerceAtLeast(1f)
                             val grabX = (ix.dragGrab.x / srcW).coerceIn(0f, 1f) * 101f
                             val grabY = (ix.dragGrab.y / srcH).coerceIn(0f, 1f) * 38f
-                            xDp = (ix.dragPointer.x - ix.calendarOrigin.x) / dd - grabX
-                            yDpVal = (ix.dragPointer.y - ix.calendarOrigin.y) / dd - grabY
+                            xDp = ix.dragPointer.x / dd - grabX
+                            yDpVal = ix.dragPointer.y / dd - grabY
                         }
                         IntOffset((xDp * dd).roundToInt(), (yDpVal * dd).roundToInt())
                     }
@@ -425,6 +426,7 @@ private fun Timeline(
     state: AppState,
     ix: CalendarIx,
     scroll: ScrollState,
+    pageGeometry: PageGeometry,
     placingId: String?,
     hourPx: Float,
     fullWidth: Dp,
@@ -445,8 +447,8 @@ private fun Timeline(
             .clipToBounds()
             .background(White)
             .onGloballyPositioned { coords ->
-                if (FlowMotion.active) return@onGloballyPositioned
-                ix.viewport = Rect(coords.positionInRoot(), Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
+                if (FlowMotion.deferGeometryUpdates) return@onGloballyPositioned
+                ix.viewport = Rect(pageGeometry.local(coords), Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
             }
     ) {
         Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
@@ -514,7 +516,7 @@ private fun Timeline(
                             .then(Modifier.animatedHorizontalPadding(start = { blockX }, end = { 8.dp + PanelSpec.Width * progress().coerceIn(0f, 1f) }))
                             .height(((block.minutes / 60f * HOUR_H.value) - 4f).coerceAtLeast(2f).dp)
                             .then(if (isMoving) Modifier.graphicsLayer(alpha = 0.35f) else Modifier)
-                            .onGloballyPositioned { if (!FlowMotion.active) ix.blockRoots[block.id] = it.positionInRoot() }
+                            .onGloballyPositioned { if (!FlowMotion.deferGeometryUpdates) ix.blockRoots[block.id] = pageGeometry.local(it) }
                             .pointerInput(block.id, state.selectedDate, placingId) {
                                 if (placingId != null) return@pointerInput
                                 awaitEachGesture {

@@ -13,6 +13,16 @@
   - 根因：`ProjectBoxView` 的 `dropTargetScale` 是布尔值直接挂 `graphicsLayer(scale=1.03)`，悬停目标切换瞬间整盒含内部任务跳变 1.03×，无过渡
   - 修复：改为 `animateFloatAsState(target=1.03/1f, spring(0.85/500))`，在 `graphicsLayer {}` 图层阶段读取缩放值（不触发组合/布局），整盒与盒内任务一起平滑放大与回落
 
+## 本轮 bug 修复与架构收口（2026-12-30 切换页后无法拖动）
+
+- [x] 修复「从日历页切到项目页后偶发无法拖动任务」
+  - 根因 1（FLOW 跳过几何更新的假设不成立）：`FlowMotion.active` 期间两页所有 `onGloballyPositioned` 被跳过，前提是「页面只做整体平移、页内布局不变」；但切页时 `switchTo` 同时把 `ballExpanded=false`，触发暂存面板收起布局动画（列宽/间距/位置变化）。若收起动画与 FLOW 同时进行或更早结束，最终布局回调在 FLOW 结束前被跳过 → `bounds` 停留在展开态旧坐标 → `hitTest` 命中失败，任务无法拖动。两者同为 280ms，谁后结束取决于帧时序，故偶发
+  - 根因 2（几何坐标依赖 root 平移量）：项目页 `containerPos` 用 Snapshot state 存页面根位置（FLOW 每帧变化会触发重组，所以也被跳过）；日历页 `calendarOrigin/viewport/blockRoots/nodeRoots` 直接存 `positionInRoot` 绝对坐标；FLOW 后若缓存未刷新，页内坐标与 root 平移量会错位
+  - 修复：新增 `PageGeometry`（页面根 `LayoutCoordinates` 引用 + `local(coords) = positionInRoot - 当前页面根 positionInRoot`）：项目页 bounds、日历页 viewport/blockRoots/nodeRoots/drag 坐标全部改为页内坐标，移除 `containerPos` state 与 `calendarOrigin` 绝对坐标，坐标不再受跨页图层平移影响，且不再每帧写 state 重组
+  - 修复：`FlowMotion` 区分 `flowDepth`（页间平移）与 `layoutDepth`（页内布局动画）；`rememberExpandProgress` 动画期间 `beginLayout/endLayout`；所有几何回调改用 `FlowMotion.deferGeometryUpdates = flowDepth > 0 && layoutDepth == 0`，只有纯平移才跳过，展开/收起并发时几何正常刷新
+  - 顺带清理：`ProjectsScreen` 删除遮蔽参数的局部 `rememberScrollState()`，真正使用 Shell 提升的 `projectsScroll`
+  - 验证：展开日历暂存区 → 切项目页 0.45s 后拖动任务成功（写周报拖入个人网站盒）；项目页拖回邮件入球暂存 → 切日历 → 展开暂存 → 拖回邮件到时间轴成功生成 17:00–17:30 块；单测 `FlowMotionTest`
+
 ## 本轮交互修正（2026-12-30）
 
 - [x] 日历页现在线盖在任务块之上：现在线与圆点从网格 Canvas 拆出，改为在所有任务块/移动预览之后绘制的覆盖 Canvas（实测 14:23 黑线显示在「深度工作」块上）

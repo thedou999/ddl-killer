@@ -24,7 +24,7 @@ fun sundayOf(date: LocalDate): LocalDate = date.minusDays((date.dayOfWeek.value 
 data class ResizeSel(val blockId: String, val newStart: Int, val newEnd: Int)
 
 class CalendarIx {
-    var calendarOrigin by mutableStateOf(Offset.Zero)
+    // 几何统一使用「日历页内坐标」（不随双页 graphicsLayer 平移变化）
     var viewport by mutableStateOf(Rect.Zero)
 
     // 从暂存长按拖出放置
