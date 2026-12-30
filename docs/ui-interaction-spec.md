@@ -90,7 +90,7 @@
 
 | 组件 | 状态集 | 主要视觉增量 / 触发 |
 |---|---|---|
-| SettingsPill | D / P | 胶囊浅灰底深字；P 底色 `#ECECEC`。点按→设置（界面待定） |
+| SettingsPill | D / P | 胶囊浅灰底深字；P 底色 `#ECECEC`。点按→设置（界面待定；当前 v1 暂不显示设置键） |
 | TodayPill | D(今天) / Rel(相对天数) / P | 文案 `今天` 或 `N天后/N天前`（R-C13）；P 同上变灰。点按→回今天 |
 | BottomNav / BottomNavProject | S-日历 / S-项目 | 选中深色 + 指示条 |
 | BottomNavCalendarPressed / ProjectPressed | P | 对侧页签区 8% 黑覆盖 |

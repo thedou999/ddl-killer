@@ -139,13 +139,27 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
         return WINDOW_START + (rootY - contentTop) / hourPxNow() * 60f
     }
 
+    fun stagingGhostGrabNormY(): Float {
+        val srcH = ix.dragSourceSize.height.coerceAtLeast(1f)
+        return (ix.dragGrab.y / srcH).coerceIn(0f, 1f)
+    }
+
+    /** 拖影可视化上沿（页内 y，px）：拖影 1.05× 围绕长按锚点缩放 */
+    fun stagingGhostTopPageY(): Float {
+        val ghostHpx = with(density) { 38.dp.toPx() }
+        return ix.dragPointer.y - 1.05f * stagingGhostGrabNormY() * ghostHpx
+    }
+
     fun computePlacement(pointer: Offset): Int? {
         val t = ix.dragTask ?: return null
         val vp = ix.viewport
         if (vp.width <= 0f || pointer.x < vp.left || pointer.x > vp.right || pointer.y < vp.top || pointer.y > vp.bottom) return null
         val dur = t.minutes.coerceAtLeast(15)
         val others = state.blocksOn(sel).map { it.startMin to (it.startMin + it.minutes) }
-        return resolvePlacementStart(minutesAtRoot(pointer.y), dur, others)
+        // 落位以上沿对齐：以拖影上沿所处时间（而非指尖）作为落点时间
+        val contentTop = vp.top - scroll.value
+        val topTime = WINDOW_START + (stagingGhostTopPageY() - contentTop) / hourPxNow() * 60f
+        return resolvePlacementStart(topTime, dur, others)
     }
 
     fun stagingDragModifier(t: TaskItem): Modifier {
@@ -324,32 +338,25 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
                     drawArc(col, 0f, 90f, false, topLeft = Offset(x + w - 2 * r, y + h - 2 * r), size = Size(2 * r, 2 * r), style = stroke)
                 }
             }
+            val ghostGrabNormX = (ix.dragGrab.x / ix.dragSourceSize.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
+            val ghostGrabNormY = stagingGhostGrabNormY()
             Box(
                 Modifier
                     .offset {
                         val dd = density.density
-                        val psNow = ix.previewStart
-                        val xDp: Float
-                        val yDpVal: Float
-                        if (psNow != null) {
-                            val vpl = ix.viewport.left / dd
-                            val tw = ix.viewport.width / dd
-                            xDp = vpl + blockXdp + (tw - blockXdp - 8f - 101f) / 2f
-                            val vpt = (ix.viewport.top - scroll.value) / dd
-                            yDpVal = vpt + yDp(psNow.toFloat()) + 2f
-                        } else {
-                            val srcW = ix.dragSourceSize.width.coerceAtLeast(1f)
-                            val srcH = ix.dragSourceSize.height.coerceAtLeast(1f)
-                            val grabX = (ix.dragGrab.x / srcW).coerceIn(0f, 1f) * 101f
-                            val grabY = (ix.dragGrab.y / srcH).coerceIn(0f, 1f) * 38f
-                            xDp = ix.dragPointer.x / dd - grabX
-                            yDpVal = ix.dragPointer.y / dd - grabY
-                        }
+                        val grabX = ghostGrabNormX * 101f
+                        val grabY = ghostGrabNormY * 38f
+                        val xDp = ix.dragPointer.x / dd - grabX
+                        val yDpVal = ix.dragPointer.y / dd - grabY
                         IntOffset((xDp * dd).roundToInt(), (yDpVal * dd).roundToInt())
                     }
                     .width(101.dp)
                     .height(38.dp)
-                    .graphicsLayer(scaleX = 1.05f, scaleY = 1.05f)
+                    .graphicsLayer(
+                        scaleX = 1.05f,
+                        scaleY = 1.05f,
+                        transformOrigin = TransformOrigin(ghostGrabNormX, ghostGrabNormY),
+                    )
                     .background(taskColor(dragTask.colorIdx), RoundedCornerShape(12.dp))
             ) {
                 Column(Modifier.padding(start = 12.dp, top = 5.dp)) {
@@ -583,10 +590,11 @@ private fun Timeline(
         fun recomputeBlockMoveTarget() {
             val id = ix.moveBlockId ?: return
             val moving = state.blocksOn(state.selectedDate).firstOrNull { it.id == id } ?: return
-            val fingerPageY = ix.moveStartPage.y + ix.moveTotal.y
+            // 以拖影上沿（= 原块上沿 + 拖动总量）所处时间求落点，保证占位符上沿与按住块上沿对齐
+            val ghostTopY = ix.moveStartPage.y + ix.moveTotal.y - ix.moveGrabOffset.y
             val contentTop = ix.viewport.top - scroll.value
-            val fingerMin = WINDOW_START + (fingerPageY - contentTop) / hourPxNow() * 60f
-            val raw = Math.round((fingerMin - ix.moveGrabMin) / 15f) * 15
+            val ghostTopMin = WINDOW_START + (ghostTopY - contentTop) / hourPxNow() * 60f
+            val raw = Math.round(ghostTopMin / 15f) * 15
             val others = state.blocksOn(state.selectedDate)
                 .filter { it.id != id }
                 .map { it.startMin to (it.startMin + it.minutes) }
@@ -1015,8 +1023,6 @@ private fun BlockMoveGhost(
     val ghostW = (pageWidth - 44.dp - 8.dp - panelInset).coerceAtLeast(0.dp)
     val wPx = with(density) { ghostW.toPx() }
     val hPx = with(density) { ghostH.toPx() }
-    val originX = if (wPx > 0f) (ix.moveGrabOffset.x / wPx).coerceIn(0f, 1f) else 0f
-    val originY = if (hPx > 0f) (ix.moveGrabOffset.y / hPx).coerceIn(0f, 1f) else 0f
     CalBlockView(
         block,
         bucket = blockBucket(block.minutes, ix.zoom),
@@ -1031,9 +1037,6 @@ private fun BlockMoveGhost(
             .height(ghostH)
             .graphicsLayer {
                 alpha = if (ix.moveActive) 1f else 0f
-                scaleX = 1.05f
-                scaleY = 1.05f
-                transformOrigin = TransformOrigin(originX, originY)
             }
     )
 }

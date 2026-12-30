@@ -544,22 +544,8 @@ fun ProjectsScreen(state: AppState, scrollState: ScrollState = rememberScrollSta
                 }
         ) {
             Column(Modifier.fillMaxSize()) {
-                // 顶栏：设置胶囊（52×28、顶 9）；卡区从 y=120 起
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 9.dp).height(28.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Spacer(Modifier.weight(1f))
-                    Box(
-                        Modifier
-                            .size(width = 52.dp, height = 28.dp)
-                            .background(SurfaceSubtle, RoundedCornerShape(14.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("设置", style = Tx.Meta, color = Ink)
-                    }
-                }
-                Spacer(Modifier.height(59.dp))
+                // 顶栏设置键暂时移除（保留原 96dp 顶部留白，卡区仍从 y=120 起）
+                Spacer(Modifier.height(96.dp))
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     ProjectsContent(state, dragEntry, near, bounds, { pageGeometry.origin() }, scrollState)
                 }
@@ -764,11 +750,18 @@ private fun EntryView(
     dropTarget: Boolean = false,
     draggedTaskId: String? = null,
     layoutModifier: Modifier = Modifier,
-    allowToggle: Boolean = true
+    allowToggle: Boolean = true,
+    hidden: Boolean = false
 ) {
     Box(
         layoutModifier
-            .then(if (isDragged && e is Entry.Proj) Modifier.graphicsLayer(alpha = 0.55f) else Modifier)
+            .then(
+                when {
+                    hidden -> Modifier.graphicsLayer(alpha = 0f)
+                    isDragged && e is Entry.Proj -> Modifier.graphicsLayer(alpha = 0.55f)
+                    else -> Modifier
+                }
+            )
             .onGloballyPositioned { coords ->
                 if (FlowMotion.deferGeometryUpdates) return@onGloballyPositioned
                 if (reportBounds) {
@@ -854,7 +847,9 @@ private fun TwoColumns(
                 dropTarget = e is Entry.Proj && highlightedProjId == e.p.id,
                 draggedTaskId = draggedTaskId,
                 layoutModifier = boundsModifier(),
-                allowToggle = dragEntry == null
+                allowToggle = dragEntry == null,
+                // 拖到编辑/删除/暂存目标时，任务列里不显示被拖项的淡色占位预览
+                hidden = isSource && (near == "delete" || near == "edit" || near == "ball" || near == "panel")
             )
         }
     }
