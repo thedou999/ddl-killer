@@ -5,6 +5,23 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -66,43 +83,138 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun Shell(state: AppState) {
-    val onCalendar = state.tab == Tab.Calendar
     val navInset = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
-    // 页面级状态提升到 Shell：切 tab 保留日历/项目滚动与日历手势态，为 FLOW-01 双页常驻做准备
+    // 页面级状态提升到 Shell：两页常驻并排，切换 tab / 球拖动切页都不丢滚动与手势态
     val calendarIx = remember { CalendarIx() }
     val calendarScroll = rememberScrollState()
     val projectsScroll = rememberScrollState()
-    Box(Modifier.fillMaxSize().background(White)) {
+    val scope = rememberCoroutineScope()
+
+    // 页面流进度：0 = 项目页在左，1 = 日历页在右；只在布局/图层/绘制阶段读取
+    val flow = remember { Animatable(if (state.tab == Tab.Calendar) 1f else 0f, Float.VectorConverter) }
+    // >=0 表示球拖动中（直接跟手），-1 表示使用 flow 动画值；仅图层/placement/draw 读取
+    var dragProgress by remember { mutableFloatStateOf(-1f) }
+
+    BoxWithConstraints(Modifier.fillMaxSize().background(White)) {
+        val widthPx = with(LocalDensity.current) { maxWidth.toPx() }
+
+        fun animateFlowTo(target: Tab) {
+            scope.launch {
+                flow.animateTo(
+                    targetValue = if (target == Tab.Calendar) 1f else 0f,
+                    animationSpec = tween(Motion.Emphasized, easing = Motion.EaseOutStandard)
+                )
+            }
+        }
+
+        fun switchTo(target: Tab) {
+            if (state.tab == target) return
+            state.tab = target
+            state.ballExpanded = false
+            animateFlowTo(target)
+        }
+
         Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f).fillMaxWidth().statusBarsPadding()) {
-                when (state.tab) {
-                    Tab.Calendar -> CalendarScreen(state, calendarIx, calendarScroll)
-                    Tab.Projects -> ProjectsScreen(state, projectsScroll)
-                }
+            // 双页常驻：项目页在左、日历页在右，以图层平移切换（不改布局/不重组页面）
+            Box(Modifier.weight(1f).fillMaxWidth().statusBarsPadding().clipToBounds()) {
+                Box(
+                    Modifier.fillMaxSize().graphicsLayer {
+                        val p = if (dragProgress >= 0f) dragProgress else flow.value
+                        translationX = -size.width * p
+                        alpha = if (p >= 1f) 0f else 1f
+                    }
+                ) { ProjectsScreen(state, projectsScroll) }
+                Box(
+                    Modifier.fillMaxSize().graphicsLayer {
+                        val p = if (dragProgress >= 0f) dragProgress else flow.value
+                        translationX = size.width * (1f - p)
+                        alpha = if (p <= 0f) 0f else 1f
+                    }
+                ) { CalendarScreen(state, calendarIx, calendarScroll) }
             }
             Spacer(Modifier.height(57.dp + navInset))
         }
-        // 暂存红球：直径144，圆心在屏幕侧边与底栏上沿交点；底栏白底盖住下半 → 只见 72×72 四分之一圆
+
+        // 唯一暂存红球：圆心在页面接缝底栏上沿，x 随 flow 进度在左角↔右角移动（中央态露完整上半球）
         val ballScale by animateFloatAsState(
             targetValue = if (state.ballHover) 1.15f else 1f,
             animationSpec = spring(dampingRatio = Motion.SpringDamping, stiffness = Motion.SpringStiffness),
             label = "ballHoverScale"
         )
-        if (!state.hideBall) TomatoBall(
-            gazeLeft = onCalendar,
-            onClick = { state.ballExpanded = !state.ballExpanded },
-            modifier = Modifier
-                .align(if (onCalendar) Alignment.BottomEnd else Alignment.BottomStart)
-                .offset(
-                    x = if (onCalendar) 72.dp else (-72).dp,
-                    y = 15.dp - navInset
-                )
-                .size(144.dp)
-                .graphicsLayer {
-                    scaleX = ballScale
-                    scaleY = ballScale
-                }
-        )
+        if (!state.hideBall) {
+            TomatoBall(
+                gazeX = {
+                    val p = if (dragProgress >= 0f) dragProgress else flow.value
+                    36f - 72f * p // 项目页看右 +36 → 中央 0 → 日历页看左 -36
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .offset {
+                        val p = if (dragProgress >= 0f) dragProgress else flow.value
+                        IntOffset(
+                            x = (widthPx * p - 72.dp.toPx()).roundToInt(),
+                            y = (15.dp - navInset).toPx().roundToInt()
+                        )
+                    }
+                    .size(144.dp)
+                    .graphicsLayer {
+                        scaleX = ballScale
+                        scaleY = ballScale
+                    }
+                    .clip(CircleShape)
+                    .pointerInput(state.ballExpanded, state.tab) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val slop = viewConfiguration.touchSlop
+                            var dragging = false
+                            var moved = false
+                            var startP = 0f
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!ch.pressed) {
+                                    if (dragging) {
+                                        // 以 UP 事件坐标为准计算最终进度，避免中间 MOVE 丢帧导致阈值判断偏差
+                                        val upDx = ch.position.x - down.position.x
+                                        val finalP = (startP + upDx / widthPx).coerceIn(0f, 1f)
+                                        val target = if (finalP >= 0.5f) Tab.Calendar else Tab.Projects
+                                        scope.launch {
+                                            flow.snapTo(finalP)
+                                            dragProgress = -1f
+                                            state.tab = target
+                                            state.ballExpanded = false
+                                            flow.animateTo(
+                                                targetValue = if (target == Tab.Calendar) 1f else 0f,
+                                                animationSpec = tween(Motion.Emphasized, easing = Motion.EaseOutStandard)
+                                            )
+                                        }
+                                    } else if (!moved) {
+                                        state.ballExpanded = !state.ballExpanded
+                                    }
+                                    ch.consume()
+                                    break
+                                }
+                                val dx = ch.position.x - down.position.x
+                                if (!dragging) {
+                                    if (abs(dx) > slop) {
+                                        moved = true
+                                        // 面板展开时不响应球横拖切页
+                                        if (!state.ballExpanded) {
+                                            dragging = true
+                                            startP = flow.value
+                                            dragProgress = startP
+                                            scope.launch { flow.stop() }
+                                        }
+                                    }
+                                } else {
+                                    ch.consume()
+                                    dragProgress = (startP + dx / widthPx).coerceIn(0f, 1f)
+                                }
+                            }
+                        }
+                    }
+            )
+        }
         // 底栏底板 + 文字（在球上层）
         Column(
             Modifier
@@ -113,14 +225,8 @@ private fun Shell(state: AppState) {
         ) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(BorderDefault))
             Row(Modifier.fillMaxWidth().height(56.dp)) {
-                NavItem("日历", state.tab == Tab.Calendar, Modifier.weight(1f)) {
-                    state.tab = Tab.Calendar
-                    state.ballExpanded = false
-                }
-                NavItem("项目", state.tab == Tab.Projects, Modifier.weight(1f)) {
-                    state.tab = Tab.Projects
-                    state.ballExpanded = false
-                }
+                NavItem("日历", state.tab == Tab.Calendar, Modifier.weight(1f)) { switchTo(Tab.Calendar) }
+                NavItem("项目", state.tab == Tab.Projects, Modifier.weight(1f)) { switchTo(Tab.Projects) }
             }
         }
     }

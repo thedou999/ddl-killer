@@ -48,7 +48,7 @@ ui/AppState.kt                单例可观察状态 + 领域操作 + fakeState
 
 ## 5. 扩展路线
 
-- **FLOW-01 球拖动切页**：Shell 已持有两页状态；下一步把两页并排常驻组合，用单一 `flowProgress` 在布局/图形阶段驱动位移与裁剪，球仍是唯一覆盖层；展开/拖拽/切页互斥规则放入统一容器层。
+- **FLOW-01 球拖动切页（已实现）**：Shell 双页常驻并排（项目页左/日历页右），`graphicsLayer.translationX` 在图层次读 `flow`/`dragProgress`；球唯一覆盖层 x=width*progress、gaze 36→-36；松手按 UP 坐标阈值 0.5 切页或回弹；切页保留两页状态。后续可把手势互斥规则进一步收敛到 Flow 状态机。
 - **CAL-02 时间轴缩放**：缩放只改时间轴几何参数，不改 Timeline 外层；升桶渲染已抽离在 `CalBlockView`，按缩放后的块高映射桶。
 - **大列表**：项目页两列改 Lazy，bounds 只跟踪可见项；每帧失效节点数设预算。
 - **持久化**：在 `AppState` 背后接 Room/Repository，状态 API 保持不变。

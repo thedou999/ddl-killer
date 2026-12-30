@@ -77,6 +77,12 @@
   - 新增单测：`CalendarModelTest`（吸附/让位边界 11 项）、`AppStateTest`（排序/暂存移动语义/placeBlock 独立性/时长下限）
   - 新增 `docs/architecture.md`：分层、状态归属、动画/性能契约、扩展路线
 
+- [x] **FLOW-01 球横拖跨页（双页常驻 + 图层平移）**
+  - Shell 两页同时常驻并排：项目页在左、日历页在右，用各自 `graphicsLayer { translationX = ±size.width * p; alpha }` 在图层阶段读 `flow`/`dragProgress`（零重组/零布局），切换不丢两页滚动/手势/表单/选中态
+  - 球唯一覆盖层：圆心 x 随进度 `width * p` 从项目页左下角移到日历页右下角，中央 p=0.5 时露完整上半球；脸 gazeX 随进度 36→-36dp 在绘制阶段插值；点击仍切换暂存面板展开
+  - 横拖球：`awaitEachGesture` 立即跟手 `dragProgress=startP+dx/width`（钳 0..1）；松手以 UP 坐标算最终进度，>=0.5 切日历否则回项目，`flow.snapTo` 后 tween 回落；未过阈值回弹；面板展开时忽略球横拖；底栏页签切换同一 `flow.animateTo`
+  - 实测：项目→日历、日历→项目横拖切换正常；FLOW 中央态双页各半 + 球居中；切页后日历块长按选中/手柄位置正确；切回项目页拖「回邮件」入暂存正常；注意球在屏幕边缘需避开系统手势热区（右侧起手用 <380dp 内）
+
 ## 稍后做
 
 - [x] **1. 补 Penpot 关键状态板（已完成）**

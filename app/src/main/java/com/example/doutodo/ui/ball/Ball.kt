@@ -38,22 +38,18 @@ import androidx.compose.foundation.shape.CircleShape
 
 /**
  * 暂存红球（静态脸），直径 144。
- * 圆心放在屏幕边缘与底栏上沿交点，露出四分之一圆（72×72）。
- * 脸相对球心：水平 ±36（日历页看左、项目页看右），眼中心 y=-44，眼 7×12 间距 12，嘴 16×4.5 浅弧。
+ * 圆心位置/裁剪由 Shell 决定（边缘四分之一圆 ↔ FLOW 中央上半球）；gazeX 以 dp 为单位在绘制阶段读取。
+ * 眼中心 y=-44，眼 7×12 间距 12，嘴 16×4.5 浅弧。
  */
 @Composable
-fun TomatoBall(gazeLeft: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Box(
-        modifier
-            .clip(CircleShape)
-            .clickable(onClick = onClick)
-    ) {
+fun TomatoBall(gazeX: () -> Float, modifier: Modifier = Modifier) {
+    Box(modifier) {
         Canvas(Modifier.matchParentSize()) {
             val r = size.minDimension / 2f
             val c = Offset(size.width / 2f, size.height / 2f)
             drawCircle(BallRed, radius = r, center = c)
-            val gazeX = if (gazeLeft) -36.dp.toPx() else 36.dp.toPx()
-            val face = Offset(c.x + gazeX, c.y - 44.dp.toPx())
+            val gaze = Offset(c.x + gazeX().dp.toPx(), c.y - 44.dp.toPx())
+            val face = gaze
             val eyeW = 7.dp.toPx(); val eyeH = 12.dp.toPx()
             val gap = 12.dp.toPx()
             val eyeR = eyeW / 2f
