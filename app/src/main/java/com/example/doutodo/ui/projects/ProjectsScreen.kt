@@ -106,6 +106,7 @@ import com.example.doutodo.ui.components.TaskCardView
 import com.example.doutodo.ui.motion.AnimatedPanelBox
 import com.example.doutodo.ui.motion.FlowMotion
 import com.example.doutodo.ui.motion.PageGeometry
+import com.example.doutodo.ui.motion.PanelAnchor
 import com.example.doutodo.ui.motion.PanelSpec
 import com.example.doutodo.ui.motion.rememberExpandProgress
 import com.example.doutodo.ui.theme.BallRed
@@ -965,7 +966,7 @@ private fun ProjectsContent(
             progress = { expand.value },
             modifier = Modifier.fillMaxSize(),
             panel = {
-                AnimatedPanelBox(progress = { expand.value }, background = StagingTint) {
+                AnimatedPanelBox(progress = { expand.value }, background = StagingTint, anchor = PanelAnchor.BottomStart) {
                     StagingContent(
                         state, padH = 7.dp,
                         onPickTask = {},

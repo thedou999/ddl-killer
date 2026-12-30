@@ -13,6 +13,18 @@
   - 根因：`ProjectBoxView` 的 `dropTargetScale` 是布尔值直接挂 `graphicsLayer(scale=1.03)`，悬停目标切换瞬间整盒含内部任务跳变 1.03×，无过渡
   - 修复：改为 `animateFloatAsState(target=1.03/1f, spring(0.85/500))`，在 `graphicsLayer {}` 图层阶段读取缩放值（不触发组合/布局），整盒与盒内任务一起平滑放大与回落
 
+## 本轮交互动效（2026-12-30 角落展开 + 展开态可拖切页）
+
+- [x] 暂存面板改为从番茄球所在底角放大展开（替换侧边裁剪）
+  - `AnimatedPanelBox` 新增 `PanelAnchor`（项目页 BottomStart / 日历页 BottomEnd）：固定 112dp 宽测量，用 `graphicsLayer` 在该底角做 `scaleX/scaleY = progress`，矩形从角落长出来；在图层阶段读取进度，不触发重组/布局
+  - `CalendarExpandLayout` 面板始终贴右摆放（`width - panelFullW`），视觉宽度由右下角缩放产生，时间轴让位仍按 `progress` 线性收缩；项目页面板固定 x=0 由左下角缩放
+  - 实测展开中段红框边界由角落逐步扩大（项目页中段红框约 224×1050px，最终 294×全高），确认是两个方向同时放大
+- [x] 暂存区展开时可横拖球切换页面
+  - 移除球横拖必须 `!state.ballExpanded` 的限制；球 `pointerInput` key 从 `(ballExpanded, tab)` 改为 `(widthPx)`，避免拖动中设置 `ballExpanded=false` 导致手势被取消
+  - 展开态开始横拖：暂存面板沿同一角落缩放动画收回番茄球（`ballExpanded=false`），页面全宽滑动避免两页面板重复/留白；落页后（`flow.animateTo` 完成后）再恢复 `ballExpanded=true`，面板从目标页番茄角落重新展开
+  - 手势取消兜底：`reopenAfterSettle` 在 finally 中恢复展开态；点击仍切换展开/收起，收起态拖动行为保持不变
+  - 模拟器实测：项目页展开状态下向右拖球 → 切到日历且暂存区重新展开；日历页展开状态下向左拖球 → 切回项目且暂存区重新展开
+
 ## 本轮 bug 修复与架构收口（2026-12-30 切换页后无法拖动）
 
 - [x] 修复「从日历页切到项目页后偶发无法拖动任务」

@@ -80,6 +80,7 @@ import com.example.doutodo.ui.components.CalBlockView
 import com.example.doutodo.ui.motion.AnimatedPanelBox
 import com.example.doutodo.ui.motion.FlowMotion
 import com.example.doutodo.ui.motion.PageGeometry
+import com.example.doutodo.ui.motion.PanelAnchor
 import com.example.doutodo.ui.motion.PanelSpec
 import com.example.doutodo.ui.motion.animatedHorizontalPadding
 import com.example.doutodo.ui.motion.rememberExpandProgress
@@ -256,7 +257,8 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
                 panel = {
                     AnimatedPanelBox(
                         progress = { expand.value },
-                        background = if (ix.dragTask != null) StagingDeep else StagingTint
+                        background = if (ix.dragTask != null) StagingDeep else StagingTint,
+                        anchor = PanelAnchor.BottomEnd
                     ) {
                         StagingContent(
                             state, padH = 7.dp,
@@ -809,7 +811,7 @@ private fun ResizeHandle(
     )
 }
 
-/** 暂存面板：宽度在测量阶段按进度插值，内容固定 112dp 裁切（不触发重组） */
+/** 日历页展开布局：时间轴宽度按进度让位，面板贴右并从右下角缩放展开 */
 /** 日历页展开布局：progress 只在测量阶段读；时间轴宽 = W - 面板可见宽，面板贴右 */
 @Composable
 private fun CalendarExpandLayout(
@@ -835,7 +837,8 @@ private fun CalendarExpandLayout(
         val panelP = measurables[1].measure(Constraints.fixed(panelFullW, height))
         layout(width, height) {
             tlP.placeRelative(0, 0)
-            if (panelW > 0) panelP.placeRelative(width - panelW, 0)
+            // 面板始终贴右摆放；缩放原点为右下角（PanelAnchor.BottomEnd），视觉宽度随 t 从右边向左长出来
+            if (t > 0f) panelP.placeRelative(width - panelFullW, 0)
         }
     }
 }

@@ -17,9 +17,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -55,24 +55,31 @@ fun rememberExpandProgress(expanded: Boolean): Animatable<Float, AnimationVector
     return progress
 }
 
+/** 面板从哪个底角长出来（项目页左下角 / 日历页右下角，对应番茄球所在角落） */
+enum class PanelAnchor { BottomStart, BottomEnd }
+
 /**
- * 暂存面板容器：固定按 PanelSpec.Width 测量（内容不随可见宽重排），
- * 绘制阶段按进度裁剪可见区域；白色底衬避免圆角处透出下层内容。
+ * 暂存面板容器：固定按 PanelSpec.Width 测量（内容不随缩放重排），
+ * 以番茄球所在底角为原点做等比放大/收拢（矩形从角落长出来），图层阶段读取进度，不触发重组/重新布局。
  */
 @Composable
 fun AnimatedPanelBox(
     progress: () -> Float,
     background: Color,
     modifier: Modifier = Modifier,
+    anchor: PanelAnchor = PanelAnchor.BottomStart,
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(
         modifier
-            .drawWithContent {
-                val fullW = PanelSpec.Width.toPx()
-                val wpx = (fullW * progress().coerceIn(0f, 1f)).coerceIn(0f, fullW)
-                clipRect(left = 0f, top = 0f, right = wpx, bottom = size.height) {
-                    this@drawWithContent.drawContent()
+            .graphicsLayer {
+                val p = progress().coerceIn(0f, 1f)
+                scaleX = p
+                scaleY = p
+                transformOrigin = if (anchor == PanelAnchor.BottomEnd) {
+                    TransformOrigin(1f, 1f)
+                } else {
+                    TransformOrigin(0f, 1f)
                 }
             }
             .background(White)

@@ -189,8 +189,11 @@ private fun Shell(state: AppState) {
                     }
                     .size(160.dp)
                     .clip(CircleShape)
-                    .pointerInput(state.ballExpanded, state.tab) {
+                    // 以宽度为 key（不跟随 ballExpanded / tab 重启）；展开态横拖不会取消手势
+                    .pointerInput(widthPx) {
                         var dragBegan = false
+                        // 展开态开始横拖：暂存区先随收拢动画收回番茄，落页后再从新页番茄角落展开
+                        var reopenAfterSettle = false
                         try {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -206,13 +209,14 @@ private fun Shell(state: AppState) {
                                             val upDx = ch.position.x - down.position.x
                                             val finalP = (startP + upDx / widthPx).coerceIn(0f, 1f)
                                             val target = if (finalP >= 0.5f) Tab.Calendar else Tab.Projects
+                                            val reopen = reopenAfterSettle
+                                            reopenAfterSettle = false
                                             dragBegan = false
                                             scope.launch {
                                                 try {
                                                     flow.snapTo(finalP)
                                                     dragProgress = -1f
                                                     state.tab = target
-                                                    state.ballExpanded = false
                                                     flow.animateTo(
                                                         targetValue = if (target == Tab.Calendar) 1f else 0f,
                                                         animationSpec = tween(Motion.Emphasized, easing = Motion.EaseOutStandard)
@@ -220,6 +224,8 @@ private fun Shell(state: AppState) {
                                                 } finally {
                                                     FlowMotion.end()
                                                 }
+                                                // 落页后恢复展开态：面板从目标页番茄球角落重新长出来
+                                                if (reopen) state.ballExpanded = true
                                             }
                                         } else if (!moved) {
                                             state.ballExpanded = !state.ballExpanded
@@ -231,14 +237,16 @@ private fun Shell(state: AppState) {
                                     if (!dragging) {
                                         if (abs(dx) > slop) {
                                             moved = true
-                                            if (!state.ballExpanded) {
-                                                dragging = true
-                                                startP = flow.value
-                                                dragProgress = startP
-                                                dragBegan = true
-                                                FlowMotion.begin()
-                                                scope.launch { flow.stop() }
+                                            dragging = true
+                                            startP = flow.value
+                                            dragProgress = startP
+                                            dragBegan = true
+                                            FlowMotion.begin()
+                                            if (state.ballExpanded) {
+                                                reopenAfterSettle = true
+                                                state.ballExpanded = false
                                             }
+                                            scope.launch { flow.stop() }
                                         }
                                     } else {
                                         ch.consume()
@@ -247,7 +255,13 @@ private fun Shell(state: AppState) {
                                 }
                             }
                         } finally {
-                            if (dragBegan) FlowMotion.end()
+                            if (dragBegan) {
+                                FlowMotion.end()
+                                if (reopenAfterSettle) {
+                                    reopenAfterSettle = false
+                                    state.ballExpanded = true
+                                }
+                            }
                         }
                     }
             )
