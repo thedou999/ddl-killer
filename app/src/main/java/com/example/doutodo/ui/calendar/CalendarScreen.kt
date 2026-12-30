@@ -119,16 +119,16 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
     val today = LocalDate.now()
     val sel = state.selectedDate
     val density = LocalDensity.current
-    val zoom = ix.zoom
-    val hourDp = HOUR_H * zoom
-    val hourPx = with(density) { hourDp.toPx() }
+    val densityScale = density.density
     val pageGeometry = remember { PageGeometry() }
 
-    fun yDp(min: Float): Float = (min - WINDOW_START) / 60f * hourDp.value
+    // 缩放后每小时像素高度由「当前时间轴视口高度 / 可见小时数」决定；只在回调/布局阶段调用
+    fun hourPxNow(): Float = hourHeightPx(ix.viewport.height, ix.zoom)
+    fun yDp(min: Float): Float = (min - WINDOW_START) / 60f * hourPxNow() / densityScale
 
     fun minutesAtRoot(rootY: Float): Float {
         val contentTop = ix.viewport.top - scroll.value
-        return WINDOW_START + (rootY - contentTop) / hourPx * 60f
+        return WINDOW_START + (rootY - contentTop) / hourPxNow() * 60f
     }
 
     fun computePlacement(pointer: Offset): Int? {
@@ -259,7 +259,7 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
                 progress = { expand.value },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 timeline = {
-                    Timeline(state, ix, scroll, pageGeometry, placingId = state.placingTaskId, hourDp = hourDp, zoom = zoom, fullWidth = fullWidth, progress = { expand.value })
+                    Timeline(state, ix, scroll, pageGeometry, placingId = state.placingTaskId, fullWidth = fullWidth, progress = { expand.value })
                 },
                 panel = {
                     AnimatedPanelBox(
@@ -292,7 +292,7 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
             val dur = dragTask.minutes.coerceAtLeast(15)
             if (ps != null) {
                 val topDp = vpTopDp + yDp(ps.toFloat()) + 2f
-                val hDp = (dur / 60f * hourDp.value - 4f).coerceAtLeast(2f)
+                val hDp = (dur / 60f * (hourPxNow() / densityScale) - 4f).coerceAtLeast(2f)
                 Canvas(Modifier.fillMaxSize()) {
                     val k = density.density
                     val x = (vpLeftDp + blockXdp) * k
@@ -437,23 +437,17 @@ private fun Timeline(
     scroll: ScrollState,
     pageGeometry: PageGeometry,
     placingId: String?,
-    hourDp: Dp,
-    zoom: Float,
     fullWidth: Dp,
     progress: () -> Float
 ) {
-    val contentH = hourDp * 14
     val lineX = 44.dp
     // 时间块左缘常态与展开态都贴住时间轴（x=44dp），展开时只从右侧压缩
     val blockX = 44.dp
     val density = LocalDensity.current
     val densityScale = density.density
-    val hourPx = with(density) { hourDp.toPx() }
     val scope = rememberCoroutineScope()
 
-    fun yDp(min: Float): Float = (min - WINDOW_START) / 60f * hourDp.value
-
-    Box(
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .clipToBounds()
@@ -475,15 +469,20 @@ private fun Timeline(
                         val second = event.changes.firstOrNull { it.id != firstId && it.pressed }
                         if (second != null) {
                             secondId = second.id
+                            if (ix.dragTask != null) return@awaitEachGesture
+                            // 捏合期间清除块的选中/移动/拉伸态，避免与缩放坐标混用
+                            ix.selectedBlockId = null
+                            ix.resize = null
+                            ix.moveBlockId = null
+                            ix.moveActive = false
                             val p1 = ch1.position
                             val p2 = second.position
                             val startZoom = ix.zoom
                             var currentZoom = startZoom
-                            val focusContentPx = scroll.value.toFloat() + (p1.y + p2.y) / 2f
+                            val startScroll = scroll.value.toFloat()
+                            val startCentroidY = (p1.y + p2.y) / 2f
                             var prevDistance = (p2 - p1).getDistance().coerceAtLeast(1f)
                             ix.pinching = true
-                            ix.pinchScale = 1f
-                            ix.pinchTranslateY = 0f
                             event.changes.forEach { if (it.pressed) it.consume() }
                             try {
                                 var ended = false
@@ -495,29 +494,28 @@ private fun Timeline(
                                         ended = true
                                     } else {
                                         val dist = (b.position - a.position).getDistance().coerceAtLeast(1f)
-                                        currentZoom = clampZoom(currentZoom * (dist / prevDistance))
+                                        val nextZoom = clampZoom(currentZoom * (dist / prevDistance))
                                         prevDistance = dist
-                                        val scale = currentZoom / startZoom
                                         val centroidY = (a.position.y + b.position.y) / 2f
-                                        val ty = if (currentZoom <= MIN_ZOOM + 0.0001f) 0f else
-                                            pinchPreviewTranslateY(centroidY, scroll.value.toFloat(), focusContentPx, scale)
-                                        ix.pinchScale = scale
-                                        ix.pinchTranslateY = ty
+                                        if (nextZoom != currentZoom) {
+                                            currentZoom = nextZoom
+                                            // 连续更新几何缩放（布局阶段读取）；滚动位置保持焦点内容点不动
+                                            ix.pendingZoomScrollPx = pinchScrollTargetPx(
+                                                startScrollPx = startScroll,
+                                                startFocusY = startCentroidY,
+                                                startZoom = startZoom,
+                                                currentZoom = currentZoom,
+                                                currentCentroidY = centroidY,
+                                            )
+                                            ix.zoom = currentZoom
+                                        }
                                         ev.changes.forEach { if (it.pressed) it.consume() }
                                     }
                                 }
-                                val changed = kotlin.math.abs(currentZoom - startZoom) > 0.0001f
-                                val targetScroll = scrollAfterZoomCommit(scroll.value.toFloat(), ix.pinchTranslateY)
-                                ix.pinchScale = 1f
-                                ix.pinchTranslateY = 0f
-                                if (changed) {
-                                    ix.pendingZoomScrollPx = targetScroll
-                                    ix.zoom = currentZoom
-                                }
                             } finally {
                                 ix.pinching = false
-                                ix.pinchScale = 1f
-                                ix.pinchTranslateY = 0f
+                                // 松手时提交桶样式（一次重组），几何缩放已经实时生效
+                                ix.bucketZoom = ix.zoom
                             }
                             break
                         }
@@ -525,17 +523,22 @@ private fun Timeline(
                 }
             }
     ) {
+        val viewportHeightPx = constraints.maxHeight.toFloat()
+        fun hourPxNow(): Float = hourHeightPx(viewportHeightPx, ix.zoom)
+        fun yPxNow(min: Float): Float = (min - WINDOW_START) / 60f * hourPxNow()
+        // 仅在组合阶段使用：手势/选中期间缩放不变，桶样式也只随松手提交更新
+        val bucketZoom = ix.bucketZoom
+        val fourDpPx = with(density) { 4.dp.toPx() }
+        val twoDpPx = with(density) { 2.dp.toPx() }
+        val overlayHourDp = hourHeightPx(viewportHeightPx, bucketZoom) / densityScale
+        fun yOverlayDp(min: Float): Float = (min - WINDOW_START) / 60f * overlayHourDp
+
         Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
             Box(
                 Modifier
                     .wrapContentWidth(Alignment.Start, unbounded = true)
                     .requiredWidth(fullWidth)
-                    .height(contentH)
-                    .graphicsLayer {
-                        scaleY = ix.pinchScale
-                        translationY = ix.pinchTranslateY
-                        transformOrigin = TransformOrigin(0f, 0f)
-                    }
+                    .dynamicHeightPx { timelineContentHeightPx(viewportHeightPx, ix.zoom).roundToInt() }
                     .onGloballyPositioned {
                         val pending = ix.pendingZoomScrollPx
                         if (pending != null) {
@@ -550,7 +553,7 @@ private fun Timeline(
                             detectTapGestures { offset ->
                                 val t = state.taskById(placingId) ?: return@detectTapGestures
                                 val dur = t.minutes.coerceAtLeast(15)
-                                val rawMin = WINDOW_START + offset.y / hourPx * 60f
+                                val rawMin = WINDOW_START + offset.y / hourPxNow() * 60f
                                 val others = state.blocksOn(state.selectedDate)
                                     .map { it.startMin to (it.startMin + it.minutes) }
                                 val start = resolvePlacementStart(rawMin, dur, others) ?: return@detectTapGestures
@@ -568,14 +571,15 @@ private fun Timeline(
                         .padding(start = lineX)
                         .background(SurfaceSoft)
                 )
-                // 网格 / 轴线 / 现在线
+                // 网格 / 轴线（完整 24 小时；只绘制，不承载文字缩放）
                 Canvas(Modifier.fillMaxSize()) {
+                    val hourPx = hourPxNow()
                     val x0 = lineX.toPx()
                     drawLine(BorderDefault, Offset(x0, 0f), Offset(x0, size.height), strokeWidth = 1.dp.toPx())
-                    for (h in 0..14) {
+                    for (h in 0..24) {
                         val y = h * hourPx
                         drawLine(BorderDefault, Offset(x0, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
-                        if (h < 14) {
+                        if (h < 24) {
                             drawLine(
                                 HALF_LINE, Offset(x0, y + hourPx / 2),
                                 Offset(size.width, y + hourPx / 2), strokeWidth = 1.dp.toPx()
@@ -583,27 +587,36 @@ private fun Timeline(
                         }
                     }
                 }
-                // 整点标签 8:00–21:00
-                for (min in 8 * 60..21 * 60 step 60) {
-                    val yDpVal = yDp(min.toFloat())
+                // 整点标签 0:00–23:00：位置随缩放走布局阶段，文字字号不缩放
+                for (h in 0..23) {
                     Text(
-                        "%d:%02d".format(min / 60, min % 60),
+                        "%d:00".format(h),
                         style = Tx.AxisLabel, color = GreyMid, textAlign = TextAlign.End,
-                        modifier = Modifier.offset(y = (yDpVal - 6.75f).dp).width(37.dp)
+                        modifier = Modifier
+                            .offset {
+                                val y = if (h == 0) 2.dp.toPx() else h * hourPxNow() - 6.75f * densityScale
+                                IntOffset(0, y.roundToInt())
+                            }
+                            .width(37.dp)
                     )
                 }
-                // 时间块
+                // 时间块：位置/高度只通过布局阶段读取 zoom（文字不缩放）；桶样式在松手时提交
                 val blocks = state.blocksOn(state.selectedDate)
                 blocks.forEach { block ->
                     val isMoving = ix.moveBlockId == block.id && ix.moveActive
                     CalBlockView(
                         block,
-                        bucket = blockBucket(block.minutes, zoom),
+                        bucket = blockBucket(block.minutes, bucketZoom),
                         modifier = Modifier
-                            .offset(y = (yDp(block.startMin.toFloat()) + 2f).dp)
+                            .offset {
+                                IntOffset(0, (yPxNow(block.startMin.toFloat()) + twoDpPx).roundToInt())
+                            }
                             .fillMaxWidth()
                             .then(Modifier.animatedHorizontalPadding(start = { blockX }, end = { 8.dp + PanelSpec.Width * progress().coerceIn(0f, 1f) }))
-                            .height(((block.minutes / 60f * hourDp.value) - 4f).coerceAtLeast(2f).dp)
+                            .dynamicHeightPx {
+                                ((block.minutes / 60f * hourPxNow()) - fourDpPx).roundToInt()
+                                    .coerceAtLeast(twoDpPx.roundToInt())
+                            }
                             .then(if (isMoving) Modifier.graphicsLayer(alpha = 0.35f) else Modifier)
                             .onGloballyPositioned { if (!FlowMotion.deferGeometryUpdates) ix.blockRoots[block.id] = pageGeometry.local(it) }
                             .pointerInput(block.id, state.selectedDate, placingId) {
@@ -632,7 +645,7 @@ private fun Timeline(
                                     ix.moveTargetStart = block.startMin
                                     val broot0 = ix.blockRoots[block.id] ?: Offset.Zero
                                     val contentTop0 = ix.viewport.top - scroll.value
-                                    val fingerMin0 = WINDOW_START + (broot0.y + down.position.y - contentTop0) / hourPx * 60f
+                                    val fingerMin0 = WINDOW_START + (broot0.y + down.position.y - contentTop0) / hourPxNow() * 60f
                                     ix.moveGrabMin = fingerMin0 - block.startMin
                                     var finished = false
                                     while (!finished) {
@@ -665,7 +678,7 @@ private fun Timeline(
                                                 val broot = ix.blockRoots[block.id] ?: Offset.Zero
                                                 val contentTop = ix.viewport.top - scroll.value
                                                 val fingerY = broot.y + ix.moveStartLocal.y + ix.moveTotal.y
-                                                val fingerMin = WINDOW_START + (fingerY - contentTop) / hourPx * 60f
+                                                val fingerMin = WINDOW_START + (fingerY - contentTop) / hourPxNow() * 60f
                                                 val dur = block.minutes.coerceAtLeast(15)
                                                 val raw = Math.round((fingerMin - ix.moveGrabMin) / 15f) * 15
                                                 val others = blocks.filter { it.id != block.id }
@@ -684,12 +697,15 @@ private fun Timeline(
                     val tgt = ix.moveTargetStart ?: movingBlock.startMin
                     CalBlockView(
                         movingBlock.copy(startMin = tgt),
-                        bucket = blockBucket(movingBlock.minutes, zoom),
+                        bucket = blockBucket(movingBlock.minutes, bucketZoom),
                         modifier = Modifier
-                            .offset(y = (yDp(tgt.toFloat()) + 2f).dp)
+                            .offset { IntOffset(0, (yPxNow(tgt.toFloat()) + twoDpPx).roundToInt()) }
                             .fillMaxWidth()
                             .then(Modifier.animatedHorizontalPadding(start = { blockX }, end = { 8.dp + PanelSpec.Width * progress().coerceIn(0f, 1f) }))
-                            .height(((movingBlock.minutes / 60f * hourDp.value) - 4f).coerceAtLeast(2f).dp)
+                            .dynamicHeightPx {
+                                ((movingBlock.minutes / 60f * hourPxNow()) - fourDpPx).roundToInt()
+                                    .coerceAtLeast(twoDpPx.roundToInt())
+                            }
                             .graphicsLayer(alpha = 0.92f)
                     )
                 }
@@ -703,10 +719,10 @@ private fun Timeline(
                     val origEnd = selBlock.startMin + selBlock.minutes
                     val unionStart = minOf(dispStart, origStart)
                     val unionEnd = maxOf(dispEnd, origEnd)
-                    val uTopDp = yDp(unionStart.toFloat()) + 2f
-                    val uBottomDp = yDp(unionEnd.toFloat()) - 2f
-                    val oTopDp = yDp(origStart.toFloat()) + 2f
-                    val oBottomDp = yDp(origEnd.toFloat()) - 2f
+                    val uTopDp = yOverlayDp(unionStart.toFloat()) + 2f
+                    val uBottomDp = yOverlayDp(unionEnd.toFloat()) - 2f
+                    val oTopDp = yOverlayDp(origStart.toFloat()) + 2f
+                    val oBottomDp = yOverlayDp(origEnd.toFloat()) - 2f
                     Canvas(Modifier.matchParentSize()) {
                         val k = densityScale
                         val panelPx = PanelSpec.Width.toPx() * progress().coerceIn(0f, 1f)
@@ -762,7 +778,7 @@ private fun Timeline(
                         onDragBy = { accumY ->
                             val rs0 = ix.resize
                             if (rs0 != null) {
-                                val raw = origStart + accumY / hourPx * 60f
+                                val raw = origStart + accumY / hourPxNow() * 60f
                                 val snapped = Math.round(raw / 15f) * 15
                                 val ns = snapped.coerceIn(minStartBound, origEnd - 15)
                                 ix.resize = rs0.copy(newStart = ns, newEnd = origEnd)
@@ -781,7 +797,7 @@ private fun Timeline(
                         onDragBy = { accumY ->
                             val rs0 = ix.resize
                             if (rs0 != null) {
-                                val raw = origEnd + accumY / hourPx * 60f
+                                val raw = origEnd + accumY / hourPxNow() * 60f
                                 val snapped = Math.round(raw / 15f) * 15
                                 val ne = snapped.coerceIn(origStart + 15, maxEndBound)
                                 ix.resize = rs0.copy(newStart = origStart, newEnd = ne)
@@ -812,24 +828,30 @@ private fun Timeline(
                     val now = LocalTime.now()
                     val nowMin = now.hour * 60 + now.minute
                     if (nowMin in WINDOW_START..WINDOW_END) {
-                        val nowY = (nowMin - WINDOW_START) / 60f * hourPx
                         Canvas(Modifier.matchParentSize()) {
+                            val hourPx = hourPxNow()
+                            val nowY = (nowMin - WINDOW_START) / 60f * hourPx
                             val x0 = lineX.toPx()
                             drawLine(Ink, Offset(x0, nowY), Offset(size.width, nowY), strokeWidth = 2.dp.toPx())
                             drawCircle(Ink, radius = 4.dp.toPx(), center = Offset(x0, nowY))
                         }
                     }
                 }
-                // 现在时间标签：线上方 6
+                // 现在时间标签：线上方 6（字号固定，仅位置随缩放走 placement）
                 if (state.selectedDate == LocalDate.now()) {
                     val now = LocalTime.now()
                     val nowMin = now.hour * 60 + now.minute
                     if (nowMin in WINDOW_START..WINDOW_END) {
-                        val yDpVal = yDp(nowMin.toFloat())
                         Text(
                             "%02d:%02d".format(now.hour, now.minute),
                             style = Tx.NowLabel, color = Ink, textAlign = TextAlign.End,
-                            modifier = Modifier.offset(y = (yDpVal - 6f).dp).width(37.dp)
+                            modifier = Modifier
+                                .offset {
+                                    val hourPx = hourPxNow()
+                                    val y = (nowMin - WINDOW_START) / 60f * hourPx - 6.dp.toPx()
+                                    IntOffset(0, y.roundToInt())
+                                }
+                                .width(37.dp)
                         )
                     }
                 }
@@ -838,6 +860,13 @@ private fun Timeline(
     }
 }
 
+
+/** 高度由 lambda 在布局阶段读取（用于捏合缩放时时间轴内容高度变化，不触发组合/重组） */
+private fun Modifier.dynamicHeightPx(heightPx: () -> Int): Modifier = layout { measurable, constraints ->
+    val h = heightPx().coerceAtLeast(0)
+    val placeable = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
+    layout(placeable.width, h) { placeable.placeRelative(0, 0) }
+}
 
 @Composable
 private fun ResizeHandle(

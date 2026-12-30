@@ -21,6 +21,13 @@
   - 松手：提交 `zoom`，记录 `pendingZoomScrollPx`，内容 `onGloballyPositioned` 布局完成后修正 `ScrollState` 保持焦点位置；一次重排刷新文字清晰度与升桶样式（15m 放大到 30m 桶会显示时间段）
   - 测试：`CalendarModelTest` 增加 maxZoom 小时高、基础/升桶（15m@2.8→M30、30m@1.5→M45、30m@2.8→H60、45m@1.5→H60）、焦点换算单测；`ShellUiTest` 增加 `pinchZoom_smoothlyZoomsTimelineAndUpgradesBucket`（Compose `pinch` 双指手势，验证 15m 块升桶后出现 `08:00 – 08:15`）
   - 单测与 7 项仪器测试全绿
+- [x] **P1 缩放修正（2026-12-30 用户反馈）：完整 24h + 文字不缩放**
+  - 时间轴内容改为完整 24 小时（`WINDOW_START=0/WINDOW_END=1440`，放置/移动边界与网格/标签同步到 0:00–24:00），可纵向滚动全天
+  - 视口同时显示时长 14h（1×）↔ 5h（2.8×）：小时高由 `hourHeightPx(viewportHeightPx, zoom) = viewportHeightPx * zoom / 14` 决定，`timelineContentHeightPx = hourHeightPx * 24`
+  - 去掉整层 `graphicsLayer(scaleY)` 方案（会拉伸文字）；改为缩放仅驱动几何布局：`ix.zoom` 在捏合中连续更新，但组合阶段不读取——网格 Canvas 在 draw 阶段读、小时标签与时间块用 `offset {}` / `dynamicHeightPx` 在布局/placement 阶段读、内容高度用 layout 阶段读；时间轴文字与块文字字号不变
+  - `bucketZoom` 仅松手时更新 → 只触发一次重组切换升桶样式（`blockBucket` 用有效分钟 minutes×zoom，阈值 30/45/60）
+  - 捏合焦点保持：`pinchScrollTargetPx` 纯函数 + `pendingZoomScrollPx` 在内容重新布局后修正滚动；捏合开始清理选中/移动/拉伸态并互斥长按
+  - 测试：`CalendarModelTest` 改为 24h/视口 14↔5h 映射/焦点滚动换算；`ShellUiTest` 以 8:00 标签为焦点 pinch，验证 15m 块升桶显示 `08:00 – 08:15` 且轴标签 bounds 高度不变；实测 0:00–23:00 标签可滚动显示全部 24h
 - [ ] P1 待做：拖块到番茄删除、reduce motion / a11y 补全
 
 ## 本轮 bug 修复与架构收口（2026-12-30）

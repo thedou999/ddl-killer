@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.example.doutodo.ui.fakeState
 import com.example.doutodo.ui.theme.DouTodoTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -63,13 +64,16 @@ class ShellUiTest {
 
         // 15 分钟块「拉伸」在 1x 下是 M15 桶：只显示标题，不显示时间段
         assertTrue(compose.onAllNodesWithText("08:00 – 08:15").fetchSemanticsNodes().isEmpty())
+        val labelBoundsBefore = compose.onNodeWithText("8:00", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val focusY = labelBoundsBefore.center.y
 
         compose.onRoot().performTouchInput {
             pinch(
-                start0 = Offset(500f, 750f),
-                end0 = Offset(500f, 450f),
-                start1 = Offset(500f, 1050f),
-                end1 = Offset(500f, 1350f),
+                start0 = Offset(500f, focusY - 150f),
+                end0 = Offset(500f, focusY - 450f),
+                start1 = Offset(500f, focusY + 150f),
+                end1 = Offset(500f, focusY + 450f),
                 durationMillis = 300,
             )
         }
@@ -78,5 +82,9 @@ class ShellUiTest {
 
         // 放大后 15m 块达到 30m 桶高度 → 升桶显示时间范围
         assertTrue(compose.onAllNodesWithText("08:00 – 08:15").fetchSemanticsNodes().isNotEmpty())
+        // 轴标签字号不随捏合缩放（bounds 高度不变），仅位置随刻度移动
+        val labelBoundsAfter = compose.onNodeWithText("8:00", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        assertEquals(labelBoundsBefore.height, labelBoundsAfter.height, 1f)
     }
 }

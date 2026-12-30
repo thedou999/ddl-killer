@@ -4,8 +4,11 @@ import com.example.doutodo.ui.calendar.BlockBucket
 import com.example.doutodo.ui.calendar.HOUR_H
 import com.example.doutodo.ui.calendar.MAX_ZOOM
 import com.example.doutodo.ui.calendar.blockBucket
-import com.example.doutodo.ui.calendar.pinchPreviewTranslateY
-import com.example.doutodo.ui.calendar.scrollAfterZoomCommit
+import com.example.doutodo.ui.calendar.MAX_VISIBLE_HOURS
+import com.example.doutodo.ui.calendar.MIN_VISIBLE_HOURS
+import com.example.doutodo.ui.calendar.hourHeightPx
+import com.example.doutodo.ui.calendar.pinchScrollTargetPx
+import com.example.doutodo.ui.calendar.timelineContentHeightPx
 import com.example.doutodo.ui.calendar.WINDOW_END
 import com.example.doutodo.ui.calendar.WINDOW_START
 import com.example.doutodo.ui.calendar.findPlacementStart
@@ -32,17 +35,17 @@ class CalendarModelTest {
         assertEquals(30, snapNearest15(23f))
     }
 
-    @Test fun windowConstants_are14Hours() {
-        assertEquals(450, WINDOW_START)
-        assertEquals(1290, WINDOW_END)
-        assertEquals(14f, (WINDOW_END - WINDOW_START) / 60f)
+    @Test fun windowConstants_are24Hours() {
+        assertEquals(0, WINDOW_START)
+        assertEquals(1440, WINDOW_END)
+        assertEquals(24f, (WINDOW_END - WINDOW_START) / 60f)
         assertEquals(592f / 14f, HOUR_H.value, 0.0001f)
     }
 
     @Test fun findPlacementStart_freeSpaceClampsToWindow() {
         assertEquals(480, findPlacementStart(480, 60, emptyList()))
-        assertEquals(WINDOW_START, findPlacementStart(100, 60, emptyList()))
-        assertEquals(WINDOW_END - 60, findPlacementStart(1300, 60, emptyList()))
+        assertEquals(WINDOW_START, findPlacementStart(-10, 60, emptyList()))
+        assertEquals(WINDOW_END - 60, findPlacementStart(1430, 60, emptyList()))
     }
 
     @Test fun findPlacementStart_collisionMovesBelow() {
@@ -52,17 +55,17 @@ class CalendarModelTest {
     }
 
     @Test fun findPlacementStart_movesAboveWhenBelowDoesNotFit() {
-        // 1200..1260 + 60 exceeds WINDOW_END(1290) below, so moves above to 1140
-        assertEquals(1140, findPlacementStart(1210, 60, listOf(1200 to 1260)))
+        // 1200..1440 + 60 exceeds WINDOW_END(1440) below, so moves above to 1140
+        assertEquals(1140, findPlacementStart(1210, 60, listOf(1200 to 1440)))
     }
 
     @Test fun findPlacementStart_returnsNullWhenNoRoomEitherSide() {
-        assertNull(findPlacementStart(600, 60, listOf(450 to 1290)))
+        assertNull(findPlacementStart(600, 60, listOf(0 to 1440)))
     }
 
     @Test fun resolveMoveStart_freeSpace() {
         assertEquals(480, resolveMoveStart(480, 60, emptyList()))
-        assertEquals(WINDOW_START, resolveMoveStart(100, 60, emptyList()))
+        assertEquals(WINDOW_START, resolveMoveStart(-10, 60, emptyList()))
     }
 
     @Test fun resolveMoveStart_prefersBelowWhenCandidateCenterIsLower() {
@@ -76,8 +79,8 @@ class CalendarModelTest {
     }
 
     @Test fun resolveMoveStart_fallsBackToOtherSideWhenPreferredDoesNotFit() {
-        // hit 1200..1260, dur 60: below exceeds window end; above=1140 fits
-        assertEquals(1140, resolveMoveStart(1210, 60, listOf(1200 to 1260)))
+        // hit 1200..1440, dur 60: below exceeds window end; above=1140 fits
+        assertEquals(1140, resolveMoveStart(1210, 60, listOf(1200 to 1440)))
     }
 
     @Test fun findPlacementStart_doesNotFit45Into30MinuteGap() {
@@ -85,18 +88,27 @@ class CalendarModelTest {
         val others = listOf(600 to 630, 660 to 720)
         assertEquals(720, findPlacementStart(630, 45, others))
         // when no later room exists, 45 min cannot be forced into the 30-min gap
-        assertNull(findPlacementStart(630, 45, listOf(600 to 630, 660 to 1290)))
+        assertNull(findPlacementStart(630, 45, listOf(0 to 630, 660 to 1440)))
     }
 
     @Test fun resolvePlacementStart_snapsThenAvoidsOverlap() {
         // 10:40 -> snaps 10:45; overlaps 11:00-12:00 -> moved below to 12:00
         assertEquals(720, resolvePlacementStart(640f, 45, listOf(600 to 630, 660 to 720)))
-        assertEquals(450, resolvePlacementStart(420f, 30, emptyList()))
+        assertEquals(420, resolvePlacementStart(420f, 30, emptyList()))
+        assertEquals(0, resolvePlacementStart(-30f, 30, emptyList()))
     }
 
-    @Test fun zoomMax_givesFiveHourWindowHourHeight() {
-        // 14h reference hour height 42.2857dp; 2.8x = 118.4dp (5h visible in same viewport)
+    @Test fun zoomViewport_maps14hTo5hAndFullDayContentIs24h() {
+        // 14h reference hour height 42.2857dp; 2.8x = 118.4dp
         assertEquals(118.4f, HOUR_H.value * MAX_ZOOM, 0.001f)
+        assertEquals(14f, MAX_VISIBLE_HOURS)
+        assertEquals(5f, MIN_VISIBLE_HOURS)
+        // 1400px tall viewport: 1x shows 14h (100px/h), 2.8x shows 5h (280px/h)
+        assertEquals(100f, hourHeightPx(1400f, 1f), 0.001f)
+        assertEquals(280f, hourHeightPx(1400f, MAX_ZOOM), 0.001f)
+        // content always covers full 24h: 1400 * 24/14 = 2400px at 1x
+        assertEquals(2400f, timelineContentHeightPx(1400f, 1f), 0.001f)
+        assertEquals(6720f, timelineContentHeightPx(1400f, MAX_ZOOM), 0.001f)
     }
 
     @Test fun blockBucket_baseZoomMatchesMinutesBuckets() {
@@ -118,17 +130,17 @@ class CalendarModelTest {
         assertEquals(BlockBucket.H60, blockBucket(45, 1.5f))
     }
 
-    @Test fun pinchMath_keepsFocalContentPointUnderCentroidAfterCommit() {
-        val scroll = 100f
-        val focusY = 100f
-        val focusContent = scroll + focusY // 200
-        val scale = 2f
-        val centroidY = 100f
-        val translateY = pinchPreviewTranslateY(centroidY, scroll, focusContent, scale)
-        // during pinch: content point (200) at 200*2 + ty - scroll(100) = 100
-        assertEquals(centroidY, focusContent * scale + translateY - scroll, 0.001f)
-        val newScroll = scrollAfterZoomCommit(scroll, translateY)
-        // after commit new layout coordinate = 200*2=400; 400 - newScroll = 100
-        assertEquals(centroidY, focusContent * scale - newScroll, 0.001f)
+    @Test fun pinchMath_keepsFocalContentPointUnderCentroid() {
+        val startScroll = 100f
+        val startFocusY = 100f
+        // at gesture start scroll target equals existing scroll
+        assertEquals(startScroll, pinchScrollTargetPx(startScroll, startFocusY, 1f, 1f, startFocusY), 0.001f)
+        // zoom to 2x around same centroid: content coordinate 200 -> 400; scroll = 400 - 100 = 300
+        val newScroll = pinchScrollTargetPx(startScroll, startFocusY, 1f, 2f, 100f)
+        assertEquals(300f, newScroll, 0.001f)
+        // viewport y = contentY*scale - scroll = 200*2 - 300 = 100 (under centroid)
+        assertEquals(100f, (startScroll + startFocusY) * 2f - newScroll, 0.001f)
+        // if centroid moves to 150 while zooming to 2x, keep focus under it: 400 - 150 = 250
+        assertEquals(250f, pinchScrollTargetPx(startScroll, startFocusY, 1f, 2f, 150f), 0.001f)
     }
 }

@@ -55,6 +55,6 @@ ui/AppViewModel.kt            App 级 ViewModel + 持久化协调
 ## 5. 扩展路线
 
 - **FLOW-01 球拖动切页（已实现）**：Shell 双页常驻并排（项目页左/日历页右），`graphicsLayer.translationX` 在图层次读 `FlowController.progress()`；球唯一覆盖层 x=width*progress、gaze 36→-36；`ui/flow/FlowController` 是 FLOW 单一状态源（`FlowPhase.Idle/Dragging/Settling`，统一 tab/flow/dragProgress/navTab/ballExpanded/FlowMotion 配对/落页恢复展开），指针层只采集事件调用它；落页目标由 `FlowModel.resolveTarget`（0.5 阈值 / 600dp/s 轻扫 / 最小 8% 屏宽位移）决定；底栏选中态由 `navTab` 跨 0.5 更新；非当前页 `clearAndSetSemantics {}` 隔离无障碍；展开态横拖按「收回→落页→重展」处理。
-- **CAL-02 时间轴缩放（已实现）**：`CalendarIx.zoom`（1x–2.8x）提交后驱动动态 `hourDp/hourPx` 几何；捏合期间只更新 `pinchScale/pinchTranslateY` 并在 Timeline 内容层 `graphicsLayer` 读取（不重组/不重排），松手提交 zoom 并通过 `pendingZoomScrollPx` 在重新布局后恢复焦点滚动位置；`blockBucket(minutes, zoom)` 按渲染高度映射四档桶（`CalBlockView(bucket=…)`）。
+- **CAL-02 时间轴缩放（已实现）**：时间轴内容完整 24h（00:00–24:00），视口显示 14h(1×)↔5h(2.8×) 由 `hourHeightPx(viewportPx, zoom)` 计算；`CalendarIx.zoom` 在捏合中连续更新但只在布局/绘制/placement 阶段读取（网格 draw、标签/块 offset 与 dynamicHeight、内容高度 layout），不缩放文字、不在组合阶段读；`bucketZoom` 仅在松手更新驱动一次升桶样式重组（`blockBucket(minutes, zoom)` = minutes×zoom 阈值 30/45/60）；焦点保持用 `pinchScrollTargetPx` + `pendingZoomScrollPx` 在布局后滚动补偿。
 - **大列表**：项目页两列改 Lazy，bounds 只跟踪可见项；每帧失效节点数设预算。
 - **持久化（已接入 v1）**：Room schema v1 已导出至 `app/schemas/`；`AppRepository` 负责快照事务读写；UI 瞬态（tab/日期）已存 meta；Room 仪器测试已补（`AppRepositoryInstrumentedTest`）；下一步需要数据库迁移策略与真机 Macrobenchmark/Perfetto 基线。

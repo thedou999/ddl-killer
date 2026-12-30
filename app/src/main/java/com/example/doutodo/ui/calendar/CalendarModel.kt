@@ -13,46 +13,62 @@ import com.example.doutodo.data.TaskItem
 import java.time.LocalDate
 import kotlin.math.roundToInt
 
-const val WINDOW_START = 7 * 60 + 30   // 07:30
-const val WINDOW_END = 21 * 60 + 30    // 21:30（14小时）
+/** 时间轴完整跨度 00:00–24:00（1440 分钟） */
+const val WINDOW_START = 0
+const val WINDOW_END = 24 * 60
+/** 14 小时基准下每小时设计高度（用于 592dp 定稿参考/测试；实际渲染由视口高度决定） */
 val HOUR_H = 592.dp / 14f
-/** 时间轴缩放范围：1x = 14 小时窗口，2.8x = 5 小时窗口（42.2857dp × 2.8 = 118.4dp） */
+/** 视口从顶到底显示的小时数：最小缩放 14h，最大缩放 5h（缩放倍率 1x–2.8x） */
+const val MAX_VISIBLE_HOURS = 14f
+const val MIN_VISIBLE_HOURS = 5f
 const val MIN_ZOOM = 1f
-const val MAX_ZOOM = 2.8f
-private const val BASE_HOUR_DP = 592f / 14f
-private const val BLOCK_TIME_INSET_DP = 4f
+const val MAX_ZOOM = MAX_VISIBLE_HOURS / MIN_VISIBLE_HOURS // 2.8
 private const val BUCKET_EPS = 0.02f
 internal val HALF_LINE = Color(0xFFF5F5F5)
 
-/** 时间块渲染桶（按实际渲染高度升桶，而非固定按 minutes） */
+/** 时间块渲染桶（按有效时长 = minutes × zoom 升桶，等价于按渲染高度） */
 enum class BlockBucket { M15, M30, M45, H60 }
 
 fun clampZoom(zoom: Float): Float = zoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
 
-private val bucketHeight30 = 30f / 60f * BASE_HOUR_DP - BLOCK_TIME_INSET_DP   // 17.14dp
-private val bucketHeight45 = 45f / 60f * BASE_HOUR_DP - BLOCK_TIME_INSET_DP   // 27.71dp
-private val bucketHeight60 = 60f / 60f * BASE_HOUR_DP - BLOCK_TIME_INSET_DP   // 38.29dp
-
 /**
- * 升桶规则：把块在当前缩放下的渲染高度与 14h 基准下的 30m/45m/1h 块高比较。
- * 例：放大后 15m 块高达到 17.14dp 就用 30m 桶；30m 达到 27.71dp 就用 45m 桶……
+ * 升桶规则：块渲染高度 = minutes/60 × hourHeight(zoom) - 4dp，与 14h 基准下 30m/45m/1h 块高比较；
+ * 同一 4dp 内缩抵消后等价于按 minutes × zoom 判定 30/45/60 阈值。
+ * 例：2.8x 下 15m→42 有效分钟→30m 桶；30m→84→1h 桶；1.5x 下 30m→45→45m 桶。
  */
 fun blockBucket(minutes: Int, zoom: Float): BlockBucket {
-    val h = minutes / 60f * BASE_HOUR_DP * clampZoom(zoom) - BLOCK_TIME_INSET_DP
+    val effective = minutes * clampZoom(zoom)
     return when {
-        h >= bucketHeight60 - BUCKET_EPS -> BlockBucket.H60
-        h >= bucketHeight45 - BUCKET_EPS -> BlockBucket.M45
-        h >= bucketHeight30 - BUCKET_EPS -> BlockBucket.M30
+        effective >= 60f - BUCKET_EPS -> BlockBucket.H60
+        effective >= 45f - BUCKET_EPS -> BlockBucket.M45
+        effective >= 30f - BUCKET_EPS -> BlockBucket.M30
         else -> BlockBucket.M15
     }
 }
 
-/** 捏合中图层纵向缩放后的平移量：让内容点 focusContentPx 保持在视口内 centroidY 下方 */
-fun pinchPreviewTranslateY(centroidY: Float, scrollPx: Float, focusContentPx: Float, scale: Float): Float =
-    centroidY + scrollPx - focusContentPx * scale
+/** 当前视口高度与缩放下的每小时像素高度：zoom=1 时 14h 正好铺满视口高度 */
+fun hourHeightPx(viewportHeightPx: Float, zoom: Float): Float =
+    viewportHeightPx * clampZoom(zoom) / MAX_VISIBLE_HOURS
 
-/** 捏合结束后提交新缩放时，保持视觉位置不变所需的滚动偏移（px） */
-fun scrollAfterZoomCommit(scrollPx: Float, translateY: Float): Float = scrollPx - translateY
+/** 完整 24 小时内容高度（px） */
+fun timelineContentHeightPx(viewportHeightPx: Float, zoom: Float): Float =
+    hourHeightPx(viewportHeightPx, zoom) * 24f
+
+/**
+ * 捏合连续缩放时保持焦点内容点位于当前双指中点下方所需的滚动偏移（px）。
+ * startFocusY/centroidY 均为视口内 y；startScrollPx 为捏合开始时的 scroll.value。
+ */
+fun pinchScrollTargetPx(
+    startScrollPx: Float,
+    startFocusY: Float,
+    startZoom: Float,
+    currentZoom: Float,
+    currentCentroidY: Float,
+): Float {
+    val scale = clampZoom(currentZoom) / clampZoom(startZoom)
+    val focusContentPx = startScrollPx + startFocusY
+    return focusContentPx * scale - currentCentroidY
+}
 
 fun sundayOf(date: LocalDate): LocalDate = date.minusDays((date.dayOfWeek.value % 7).toLong())
 
@@ -87,14 +103,13 @@ class CalendarIx {
     var moveTargetStart by mutableStateOf<Int?>(null)
     var resize by mutableStateOf<ResizeSel?>(null)
 
-    // 时间轴缩放：zoom 为已提交缩放（驱动布局，1x=14h / 2.8x=5h）；
-    // 捏合过程中只更新 pinchScale/pinchTranslateY（图层阶段读取），松手后一次提交 zoom 并重排
-    var zoom by mutableStateOf(MIN_ZOOM)
-    var pinchScale by mutableFloatStateOf(1f)
-    var pinchTranslateY by mutableFloatStateOf(0f)
+    // 时间轴缩放：zoom 在捏合过程中连续变化，只被布局/绘制/placement 阶段读取（不触发重组）；
+    // bucketZoom 仅在松手时更新，驱动一次文字桶样式重组。
+    var zoom by mutableFloatStateOf(MIN_ZOOM)
+    var bucketZoom by mutableFloatStateOf(MIN_ZOOM)
     /** 双指捏合进行中（手势互斥标记，非 Snapshot 状态） */
     var pinching: Boolean = false
-    /** 缩放提交后等待内容重新布局完成，再应用的滚动位置（px） */
+    /** 缩放过程中等待内容重新布局完成，再应用的滚动位置（px） */
     var pendingZoomScrollPx: Float? = null
 }
 
