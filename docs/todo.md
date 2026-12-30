@@ -70,6 +70,13 @@
   - 仅时间块宽度通过 `Modifier.animatedBlockBounds`（布局阶段读 progress）从右侧收缩（左缘固定 44dp，右留 8dp）；移动预览块同步；选中框 Canvas 宽度与右下拉伸柄位置按进度减去面板宽；update 手机端复测：release 日历页 janky 15/274 (5.47%) → 8/272 (2.94%)（另一轮 13/273 4.76%，仍有波动），Slow UI 2→1、Slow draw 15→8
   - 期间排查修复：`requiredWidth` 默认居中溢出导致内容整体左移（改 wrapContentWidth(Start)）；模拟器 System UI ANR 弹窗会吞掉输入/污染测量需先点 Wait
 
+- [x] **架构整理（通用动画件 / 页面状态提升 / 可测纯逻辑）**
+  - 新建 `ui/motion/AnimatedPrimitives.kt`：`PanelSpec` 尺寸契约、`rememberExpandProgress`、共享 `AnimatedPanelBox`（白底衬+圆角裁剪）、通用 `animatedHorizontalPadding(start/end lambda)`；删除项目页/日历页/Components 中重复私有实现
+  - 抽取 `ui/calendar/CalendarModel.kt`：14h 窗口常量、`CalendarIx`、`ResizeSel`、`sundayOf`、`snapNearest15`、`findPlacementStart`、`resolveMoveStart`（纯逻辑可单测）
+  - 页面状态提升到 Shell：`MainActivity` 持有 `CalendarIx`、`calendarScroll`、`projectsScroll` 并传入两个 Screen，切 tab 保留滚动/手势态，为 FLOW-01 双页常驻做准备
+  - 新增单测：`CalendarModelTest`（吸附/让位边界 11 项）、`AppStateTest`（排序/暂存移动语义/placeBlock 独立性/时长下限）
+  - 新增 `docs/architecture.md`：分层、状态归属、动画/性能契约、扩展路线
+
 ## 稍后做
 
 - [x] **1. 补 Penpot 关键状态板（已完成）**

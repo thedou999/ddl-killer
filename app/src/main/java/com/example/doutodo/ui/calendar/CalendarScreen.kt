@@ -76,6 +76,10 @@ import com.example.doutodo.data.TaskItem
 import com.example.doutodo.ui.AppState
 import com.example.doutodo.ui.ball.StagingContent
 import com.example.doutodo.ui.components.CalBlockView
+import com.example.doutodo.ui.motion.AnimatedPanelBox
+import com.example.doutodo.ui.motion.PanelSpec
+import com.example.doutodo.ui.motion.animatedHorizontalPadding
+import com.example.doutodo.ui.motion.rememberExpandProgress
 import com.example.doutodo.ui.theme.BallRed
 import com.example.doutodo.ui.theme.BorderDefault
 import com.example.doutodo.ui.theme.GreyFaint
@@ -99,88 +103,14 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import kotlinx.coroutines.withTimeoutOrNull
 
-const val WINDOW_START = 7 * 60 + 30   // 07:30
-const val WINDOW_END = 21 * 60 + 30    // 21:30（14小时）
-val HOUR_H = 592.dp / 14f
-private val HALF_LINE = Color(0xFFF5F5F5)
-
-fun sundayOf(date: LocalDate): LocalDate = date.minusDays((date.dayOfWeek.value % 7).toLong())
-
 private val WEEK_CHARS = listOf("日", "一", "二", "三", "四", "五", "六")
 
-private data class ResizeSel(val blockId: String, val newStart: Int, val newEnd: Int)
-
-private class CalendarIx {
-    var calendarOrigin by mutableStateOf(Offset.Zero)
-    var viewport by mutableStateOf(Rect.Zero)
-
-    // 从暂存长按拖出放置
-    var dragTask by mutableStateOf<TaskItem?>(null)
-    var dragStartRoot by mutableStateOf(Offset.Zero)
-    var dragTotal by mutableStateOf(Offset.Zero)
-    var dragPointer by mutableStateOf(Offset.Zero)
-    var previewStart by mutableStateOf<Int?>(null)
-    var dropEdgeDir by mutableIntStateOf(0)
-    val nodeRoots = mutableMapOf<String, Offset>()
-
-    // 已有块：选中 / 拖动 / 预选拉伸
-    val blockRoots = mutableMapOf<String, Offset>()
-    var selectedBlockId by mutableStateOf<String?>(null)
-    var moveBlockId by mutableStateOf<String?>(null)
-    var moveActive by mutableStateOf(false)
-    var moveStartLocal by mutableStateOf(Offset.Zero)
-    var moveTotal by mutableStateOf(Offset.Zero)
-    var moveGrabMin by mutableStateOf(0f)
-    var moveTargetStart by mutableStateOf<Int?>(null)
-    var resize by mutableStateOf<ResizeSel?>(null)
-}
-
-private fun snapNearest15(min: Float): Int = Math.round(min / 15f) * 15
-
-/** 放置吸附：先 15 分钟吸附；若重叠，向下（再向上）让到最近空位 */
-private fun findPlacementStart(rawMin: Int, dur: Int, others: List<Pair<Int, Int>>): Int? {
-    var s = rawMin.coerceIn(WINDOW_START, WINDOW_END - dur)
-    repeat(24) {
-        val hit = others.firstOrNull { s < it.second && s + dur > it.first } ?: return s
-        val below = hit.second
-        if (below + dur <= WINDOW_END) {
-            s = below
-            return@repeat
-        }
-        val above = hit.first - dur
-        if (above >= WINDOW_START) {
-            s = above
-            return@repeat
-        }
-        return null
-    }
-    return null
-}
-
-/** 移动吸附：按候选块中心与碰撞块中心上下半区，紧贴吸附到对方下/上（边接边无间隔） */
-private fun resolveMoveStart(rawMin: Int, dur: Int, others: List<Pair<Int, Int>>): Int {
-    var s = rawMin.coerceIn(WINDOW_START, WINDOW_END - dur)
-    repeat(24) {
-        val hit = others.firstOrNull { s < it.second && s + dur > it.first } ?: return s
-        val below = hit.second
-        val above = hit.first - dur
-        val preferBelow = (s + dur / 2f) >= ((hit.first + hit.second) / 2f)
-        val cand = if (preferBelow) listOf(below, above) else listOf(above, below)
-        val next = cand.firstOrNull { it >= WINDOW_START && it + dur <= WINDOW_END } ?: return s
-        if (next == s) return s
-        s = next
-    }
-    return s
-}
-
 @Composable
-fun CalendarScreen(state: AppState) {
+fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
     val today = LocalDate.now()
     val sel = state.selectedDate
     val density = LocalDensity.current
     val hourPx = with(density) { HOUR_H.toPx() }
-    val ix = remember { CalendarIx() }
-    val scroll = rememberScrollState()
 
     fun yDp(min: Float): Float = (min - WINDOW_START) / 60f * HOUR_H.value
 
@@ -256,13 +186,7 @@ fun CalendarScreen(state: AppState) {
         }
     }
 
-    val expand = remember { Animatable(if (state.ballExpanded) 1f else 0f) }
-    LaunchedEffect(state.ballExpanded) {
-        expand.animateTo(
-            targetValue = if (state.ballExpanded) 1f else 0f,
-            animationSpec = tween(Motion.Emphasized, easing = Motion.EaseOutStandard)
-        )
-    }
+    val expand = rememberExpandProgress(state.ballExpanded)
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -577,7 +501,7 @@ private fun Timeline(
                         Modifier
                             .offset(y = (yDp(block.startMin.toFloat()) + 2f).dp)
                             .fillMaxWidth()
-                            .then(Modifier.animatedBlockBounds(progress, blockX, 8.dp))
+                            .then(Modifier.animatedHorizontalPadding(start = { blockX }, end = { 8.dp + PanelSpec.Width * progress().coerceIn(0f, 1f) }))
                             .height(((block.minutes / 60f * HOUR_H.value) - 4f).coerceAtLeast(2f).dp)
                             .then(if (isMoving) Modifier.graphicsLayer(alpha = 0.35f) else Modifier)
                             .onGloballyPositioned { ix.blockRoots[block.id] = it.positionInRoot() }
@@ -673,7 +597,7 @@ private fun Timeline(
                         Modifier
                             .offset(y = (yDp(tgt.toFloat()) + 2f).dp)
                             .fillMaxWidth()
-                            .then(Modifier.animatedBlockBounds(progress, blockX, 8.dp))
+                            .then(Modifier.animatedHorizontalPadding(start = { blockX }, end = { 8.dp + PanelSpec.Width * progress().coerceIn(0f, 1f) }))
                             .height(((movingBlock.minutes / 60f * HOUR_H.value) - 4f).coerceAtLeast(2f).dp)
                             .graphicsLayer(alpha = 0.92f)
                     )
@@ -694,7 +618,7 @@ private fun Timeline(
                     val oBottomDp = yDp(origEnd.toFloat()) - 2f
                     Canvas(Modifier.matchParentSize()) {
                         val k = densityScale
-                        val panelPx = 112.dp.toPx() * progress().coerceIn(0f, 1f)
+                        val panelPx = PanelSpec.Width.toPx() * progress().coerceIn(0f, 1f)
                         val x = blockX.toPx()
                         val w = (size.width - panelPx - x - 8.dp.toPx()).coerceAtLeast(0f)
                         val uTop = uTopDp * k
@@ -755,7 +679,7 @@ private fun Timeline(
                     )
                     ResizeHandle(
                         modifier = Modifier.align(Alignment.TopEnd).offset {
-                            val panelPx = 112.dp.toPx() * progress().coerceIn(0f, 1f)
+                            val panelPx = PanelSpec.Width.toPx() * progress().coerceIn(0f, 1f)
                             IntOffset(-(1.dp.toPx() + panelPx).roundToInt(), (uBottomDp - 7f).dp.toPx().roundToInt())
                         },
                         dark = false,
@@ -808,19 +732,6 @@ private fun Timeline(
 }
 
 
-/** 时间块宽度随展开进度从右侧收缩：父容器保持全屏宽布局，仅块自身重新测量 */
-private fun Modifier.animatedBlockBounds(progress: () -> Float, startX: Dp, endGap: Dp): Modifier = this.layout { measurable, constraints ->
-    val s = startX.roundToPx()
-    val e = endGap.roundToPx()
-    val panel = (112.dp.toPx() * progress().coerceIn(0f, 1f)).roundToInt()
-    val innerMax = (constraints.maxWidth - s - e - panel).coerceAtLeast(0)
-    val innerMin = (constraints.minWidth - s - e - panel).coerceAtLeast(0).coerceAtMost(innerMax)
-    val placeable = measurable.measure(constraints.copy(minWidth = innerMin, maxWidth = innerMax))
-    layout(constraints.maxWidth, placeable.height) {
-        placeable.placeRelative(s, 0)
-    }
-}
-
 @Composable
 private fun ResizeHandle(
     modifier: Modifier,
@@ -866,35 +777,6 @@ private fun ResizeHandle(
 }
 
 /** 暂存面板：宽度在测量阶段按进度插值，内容固定 112dp 裁切（不触发重组） */
-@Composable
-private fun AnimatedPanelBox(
-    progress: () -> Float,
-    background: Color,
-    content: @Composable () -> Unit
-) {
-    // 固定 112dp 宽测量；可见宽度在绘制阶段按进度裁剪（不依赖测量失效，展开/收起都可靠）
-    Box(
-        Modifier
-            .drawWithContent {
-                val fullW = 112.dp.toPx()
-                val wpx = (fullW * progress().coerceIn(0f, 1f)).coerceIn(0f, fullW)
-                clipRect(left = 0f, top = 0f, right = wpx, bottom = size.height) {
-                    this@drawWithContent.drawContent()
-                }
-            }
-            .clip(RoundedCornerShape(20.dp))
-            .background(background)
-            .border(3.dp, BallRed, RoundedCornerShape(20.dp))
-    ) {
-        Box(
-            Modifier
-                .requiredWidth(112.dp)
-                .fillMaxHeight()
-                .padding(start = 8.dp, end = 8.dp, top = 16.dp)
-        ) { content() }
-    }
-}
-
 /** 日历页展开布局：progress 只在测量阶段读；时间轴宽 = W - 面板可见宽，面板贴右 */
 @Composable
 private fun CalendarExpandLayout(

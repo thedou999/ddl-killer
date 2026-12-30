@@ -102,6 +102,9 @@ import com.example.doutodo.ui.components.ColorDots
 import com.example.doutodo.ui.components.ProjectBoxView
 import com.example.doutodo.ui.components.ProjectChips
 import com.example.doutodo.ui.components.TaskCardView
+import com.example.doutodo.ui.motion.AnimatedPanelBox
+import com.example.doutodo.ui.motion.PanelSpec
+import com.example.doutodo.ui.motion.rememberExpandProgress
 import com.example.doutodo.ui.theme.BallRed
 import com.example.doutodo.ui.theme.BorderDefault
 import com.example.doutodo.ui.theme.DangerRed
@@ -140,7 +143,7 @@ private fun entryKey(e: Entry): String = when (e) {
 }
 
 @Composable
-fun ProjectsScreen(state: AppState) {
+fun ProjectsScreen(state: AppState, scrollState: ScrollState = rememberScrollState()) {
     var sheet by remember { mutableStateOf<Sheet>(Sheet.None) }
     LaunchedEffect(sheet) { state.hideBall = sheet != Sheet.None }
     androidx.compose.runtime.DisposableEffect(Unit) {
@@ -841,36 +844,6 @@ private fun TwoColumns(
     }
 }
 
-/** 暂存面板：宽度按展开进度在测量阶段插值，内容固定 112dp 宽被裁剪（不触发重组） */
-@Composable
-private fun AnimatedPanelBox(
-    progress: () -> Float,
-    background: Color,
-    content: @Composable () -> Unit
-) {
-    // 固定 112dp 宽测量；可见宽度在绘制阶段按进度裁剪（不依赖测量失效，展开/收起都可靠）
-    Box(
-        Modifier
-            .drawWithContent {
-                val fullW = 112.dp.toPx()
-                val wpx = (fullW * progress().coerceIn(0f, 1f)).coerceIn(0f, fullW)
-                clipRect(left = 0f, top = 0f, right = wpx, bottom = size.height) {
-                    this@drawWithContent.drawContent()
-                }
-            }
-            .clip(RoundedCornerShape(20.dp))
-            .background(background)
-            .border(3.dp, BallRed, RoundedCornerShape(20.dp))
-    ) {
-        Box(
-            Modifier
-                .requiredWidth(112.dp)
-                .fillMaxHeight()
-                .padding(start = 8.dp, end = 8.dp, top = 16.dp)
-        ) { content() }
-    }
-}
-
 /** 项目页展开布局：progress 只在测量阶段读；面板宽 112*t、列左缘 16+112*t */
 @Composable
 private fun ProjectsExpandLayout(
@@ -889,7 +862,7 @@ private fun ProjectsExpandLayout(
         val width = constraints.maxWidth
         val height = constraints.maxHeight
         val t = progress().coerceIn(0f, 1f)
-        val panelFullW = 112.dp.toPx().roundToInt()
+        val panelFullW = PanelSpec.Width.toPx().roundToInt()
         val visibleW = (panelFullW * t).roundToInt().coerceIn(0, panelFullW)
         val leftX = (16.dp.toPx() + panelFullW * t).roundToInt().coerceIn(0, width)
         // 面板固定按 112dp 宽测量，绘制阶段自行裁剪到 visibleW
@@ -910,13 +883,7 @@ private fun ProjectsContent(
     scrollState: ScrollState
 ) {
     // 暂存区展开/收起：progress 只在测量阶段读取，组合阶段不订阅 → 动画期间零重组
-    val expand = remember { Animatable(if (state.ballExpanded) 1f else 0f) }
-    LaunchedEffect(state.ballExpanded) {
-        expand.animateTo(
-            targetValue = if (state.ballExpanded) 1f else 0f,
-            animationSpec = tween(Motion.Emphasized, easing = Motion.EaseOutStandard)
-        )
-    }
+    val expand = rememberExpandProgress(state.ballExpanded)
     val dragActive = dragEntry != null
     // 间距/内边距也在布局阶段读进度（12↔8dp 连续变化，点击瞬间不再跳变）
     val animGap: () -> Dp = { (12f - 4f * expand.value).dp }

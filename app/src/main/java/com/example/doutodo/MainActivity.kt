@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.example.doutodo.ui.AppState
 import com.example.doutodo.ui.Tab
 import com.example.doutodo.ui.ball.TomatoBall
+import com.example.doutodo.ui.calendar.CalendarIx
 import com.example.doutodo.ui.calendar.CalendarScreen
 import com.example.doutodo.ui.projects.ProjectsScreen
 import com.example.doutodo.ui.theme.BorderDefault
@@ -66,12 +68,16 @@ class MainActivity : ComponentActivity() {
 private fun Shell(state: AppState) {
     val onCalendar = state.tab == Tab.Calendar
     val navInset = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
+    // 页面级状态提升到 Shell：切 tab 保留日历/项目滚动与日历手势态，为 FLOW-01 双页常驻做准备
+    val calendarIx = remember { CalendarIx() }
+    val calendarScroll = rememberScrollState()
+    val projectsScroll = rememberScrollState()
     Box(Modifier.fillMaxSize().background(White)) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth().statusBarsPadding()) {
                 when (state.tab) {
-                    Tab.Calendar -> CalendarScreen(state)
-                    Tab.Projects -> ProjectsScreen(state)
+                    Tab.Calendar -> CalendarScreen(state, calendarIx, calendarScroll)
+                    Tab.Projects -> ProjectsScreen(state, projectsScroll)
                 }
             }
             Spacer(Modifier.height(57.dp + navInset))

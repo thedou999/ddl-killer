@@ -48,6 +48,7 @@ import com.example.doutodo.ui.theme.Ink
 import com.example.doutodo.ui.theme.InkSoft
 import com.example.doutodo.ui.theme.InkTime
 import com.example.doutodo.ui.theme.Motion
+import com.example.doutodo.ui.motion.animatedHorizontalPadding
 import com.example.doutodo.ui.theme.ProgressTrack
 import com.example.doutodo.ui.theme.SurfaceSubtle
 import com.example.doutodo.ui.theme.TaskPalette
@@ -56,17 +57,6 @@ import com.example.doutodo.ui.theme.White
 import com.example.doutodo.ui.theme.projectBorderColor
 import com.example.doutodo.ui.theme.taskColor
 
-
-/** 水平内边距在布局阶段读取（不触发重组），pad 返回 Dp */
-private fun Modifier.animatedHorizontalPadding(pad: () -> Dp): Modifier = this.layout { measurable, constraints ->
-    val p = pad().roundToPx()
-    val w = constraints.maxWidth
-    val innerMax = (w - 2 * p).coerceAtLeast(0)
-    val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = innerMax))
-    layout(w, placeable.height) {
-        placeable.place(p, 0)
-    }
-}
 
 fun formatRange(startMin: Int, durationMin: Int): String {
     fun f(m: Int) = "%02d:%02d".format(m / 60, m % 60)
