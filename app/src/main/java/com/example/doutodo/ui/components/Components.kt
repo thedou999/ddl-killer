@@ -2,6 +2,7 @@ package com.example.doutodo.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -168,6 +169,12 @@ fun ProjectBoxView(
 ) {
     val border = projectBorderColor(project.colorIdx)
     val tasks = taskListOverride ?: state.visibleTasksOfProject(project.id)
+    // 拖拽悬停整盒目标放大：弹簧缓动，仅在 layer 阶段读取，盒内任务随盒子一起平滑放大/恢复
+    val dropScale = animateFloatAsState(
+        targetValue = if (dropTargetScale) 1.03f else 1f,
+        animationSpec = spring(dampingRatio = Motion.SpringDamping, stiffness = Motion.SpringStiffness),
+        label = "projectDropScale"
+    )
     val clickMod = if (onLongClick != null) {
         Modifier.combinedClickable(onClick = onToggle, onLongClick = onLongClick)
     } else {
@@ -175,7 +182,10 @@ fun ProjectBoxView(
     }
     Column(
         modifier
-            .then(if (dropTargetScale) Modifier.graphicsLayer(scaleX = 1.03f, scaleY = 1.03f) else Modifier)
+            .graphicsLayer {
+                scaleX = dropScale.value
+                scaleY = dropScale.value
+            }
             .clip(RoundedCornerShape(16.dp))
             .background(White)
             .border(2.dp, border, RoundedCornerShape(16.dp))

@@ -97,4 +97,22 @@ class AppStateTest {
         val updated = s.taskById(a.id)!!
         assertEquals(TaskItem(a.id, "A2", 15, 3, null), updated)
     }
+
+    @Test fun placeBlock_neverOverlapsEvenWhenRequestedInsideShortGap() {
+        val s = stateWithProject()
+        val c = s.tasks.first { it.title == "C" } // 60 min
+        val date = LocalDate.of(2026, 12, 29)
+        // occupy 10:00-10:30 and 11:00-12:00 (leave a 30-minute gap)
+        s.placeBlock(c.id, date, 600)
+        s.placeBlock(c.id, date, 660)
+        // second block is 60 min so 11:00-12:00; request 45-min task at 10:30 (gap is only 30 min)
+        val b = s.tasks.first { it.title == "B" } // 45 min
+        s.placeBlock(b.id, date, 630)
+        val blocks = s.blocksOn(date).sortedBy { it.startMin }
+        assertEquals(listOf(600, 660, 720), blocks.map { it.startMin })
+        for (i in blocks.indices) for (j in i + 1 until blocks.size) {
+            val a = blocks[i]; val x = blocks[j]
+            assertFalse(a.startMin < x.startMin + x.minutes && a.startMin + a.minutes > x.startMin)
+        }
+    }
 }

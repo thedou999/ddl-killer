@@ -74,6 +74,10 @@ internal fun findPlacementStart(rawMin: Int, dur: Int, others: List<Pair<Int, In
     return null
 }
 
+/** 统一放置求解：先按 15 分钟吸附，再找不与已有块重叠的合法起点（不合法返回 null）。所有放置入口都应走这里。 */
+internal fun resolvePlacementStart(rawMin: Float, dur: Int, others: List<Pair<Int, Int>>): Int? =
+    findPlacementStart(snapNearest15(rawMin), dur, others)
+
 /** 移动吸附：按候选块中心与碰撞块中心上下半区，紧贴吸附到对方下/上（边接边无间隔） */
 internal fun resolveMoveStart(rawMin: Int, dur: Int, others: List<Pair<Int, Int>>): Int {
     var s = rawMin.coerceIn(WINDOW_START, WINDOW_END - dur)

@@ -10,6 +10,7 @@ import com.example.doutodo.data.Criterion
 import com.example.doutodo.data.Project
 import com.example.doutodo.data.StagedRef
 import com.example.doutodo.data.TaskItem
+import com.example.doutodo.ui.calendar.findPlacementStart
 import java.time.LocalDate
 import java.util.UUID
 
@@ -120,11 +121,15 @@ class AppState(
         staged.remove(ref)
     }
 
-    /** 从任务生成块（独立副本）；源项留在暂存区，可重复生成 */
+    /**
+     * 从任务生成块（独立副本）；源项留在暂存区，可重复生成。
+     * 领域不变量：同一日期上的块不得重叠。这里兜底再校验一次，所有入口（拖拽/点选/未来入口）都受保护。
+     */
     fun placeBlock(taskId: String, date: LocalDate, startMin: Int) {
         val t = taskById(taskId) ?: return
-        val start = startMin.coerceIn(0, 24 * 60 - 15)
-        val dur = t.minutes.coerceAtLeast(15).coerceAtMost(24 * 60 - start)
+        val dur = t.minutes.coerceAtLeast(15)
+        val others = blocksOn(date).map { it.startMin to (it.startMin + it.minutes) }
+        val start = findPlacementStart(startMin, dur, others) ?: return
         blocks.add(
             CalBlock(
                 id = UUID.randomUUID().toString(),

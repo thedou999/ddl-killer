@@ -126,9 +126,8 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
         val vp = ix.viewport
         if (vp.width <= 0f || pointer.x < vp.left || pointer.x > vp.right || pointer.y < vp.top || pointer.y > vp.bottom) return null
         val dur = t.minutes.coerceAtLeast(15)
-        val raw = snapNearest15(minutesAtRoot(pointer.y))
         val others = state.blocksOn(sel).map { it.startMin to (it.startMin + it.minutes) }
-        return findPlacementStart(raw, dur, others)
+        return resolvePlacementStart(minutesAtRoot(pointer.y), dur, others)
     }
 
     fun stagingDragModifier(t: TaskItem): Modifier {
@@ -459,11 +458,12 @@ private fun Timeline(
                     .then(
                         if (placingId != null) Modifier.pointerInput(placingId, state.selectedDate) {
                             detectTapGestures { offset ->
-                                val rawMin = WINDOW_START + (offset.y / hourPx * 60).toInt()
-                                val snapped = (rawMin / 15) * 15
-                                val t = state.taskById(placingId)
-                                val dur = t?.minutes ?: 30
-                                val start = snapped.coerceIn(WINDOW_START, WINDOW_END - dur)
+                                val t = state.taskById(placingId) ?: return@detectTapGestures
+                                val dur = t.minutes.coerceAtLeast(15)
+                                val rawMin = WINDOW_START + offset.y / hourPx * 60f
+                                val others = state.blocksOn(state.selectedDate)
+                                    .map { it.startMin to (it.startMin + it.minutes) }
+                                val start = resolvePlacementStart(rawMin, dur, others) ?: return@detectTapGestures
                                 state.placeBlock(placingId, state.selectedDate, start)
                                 state.commit()
                                 state.placingTaskId = null

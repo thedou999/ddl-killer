@@ -5,6 +5,7 @@ import com.example.doutodo.ui.calendar.WINDOW_END
 import com.example.doutodo.ui.calendar.WINDOW_START
 import com.example.doutodo.ui.calendar.findPlacementStart
 import com.example.doutodo.ui.calendar.resolveMoveStart
+import com.example.doutodo.ui.calendar.resolvePlacementStart
 import com.example.doutodo.ui.calendar.snapNearest15
 import com.example.doutodo.ui.calendar.sundayOf
 import java.time.LocalDate
@@ -72,5 +73,19 @@ class CalendarModelTest {
     @Test fun resolveMoveStart_fallsBackToOtherSideWhenPreferredDoesNotFit() {
         // hit 1200..1260, dur 60: below exceeds window end; above=1140 fits
         assertEquals(1140, resolveMoveStart(1210, 60, listOf(1200 to 1260)))
+    }
+
+    @Test fun findPlacementStart_doesNotFit45Into30MinuteGap() {
+        // blocks 10:00-10:30 and 11:00-12:00 leave a 30-minute gap 10:30-11:00
+        val others = listOf(600 to 630, 660 to 720)
+        assertEquals(720, findPlacementStart(630, 45, others))
+        // when no later room exists, 45 min cannot be forced into the 30-min gap
+        assertNull(findPlacementStart(630, 45, listOf(600 to 630, 660 to 1290)))
+    }
+
+    @Test fun resolvePlacementStart_snapsThenAvoidsOverlap() {
+        // 10:40 -> snaps 10:45; overlaps 11:00-12:00 -> moved below to 12:00
+        assertEquals(720, resolvePlacementStart(640f, 45, listOf(600 to 630, 660 to 720)))
+        assertEquals(450, resolvePlacementStart(420f, 30, emptyList()))
     }
 }

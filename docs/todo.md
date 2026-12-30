@@ -2,6 +2,17 @@
 
 > 依据关系：`docs/spec-v1.md`（产品需求）与 Penpot 定稿（设计实现）共同构成依据，两者必须保持对齐；第一轮设计后的变化已回写 spec，发现漂移时同步修订，不以任一方旧版本压过另一方。
 
+## 本轮 bug 修复与架构收口（2026-12-30）
+
+- [x] 日历放置不变量统一：45 分钟任务不能再塞进 30 分钟空档
+  - 根因 1（架构）：放置校验分散三处且规则不一致——拖拽走 `findPlacementStart`（15 分钟吸附 + 冲突让位），点选放置只做 `(raw/15)*15` 向下取整、完全不查冲突，`AppState.placeBlock` 也不校验重叠，任何遗漏入口都能写入重叠块
+  - 根因 2：点选放置用向下取整而非 `snapNearest15`，与拖拽的 15 分钟吸附规则不一致
+  - 修复：新增 `resolvePlacementStart(rawMin, dur, others)`（统一最近 15 分钟吸附 + `findPlacementStart`）；拖拽、点选、以及 `AppState.placeBlock` 领域兜底全部收敛到这组规则；`placeBlock` 冲突时按同一规则移到下方/上方空位，无空位直接不落块
+  - 单测：`findPlacementStart_doesNotFit45Into30MinuteGap`、`resolvePlacementStart_snapsThenAvoidsOverlap`、`placeBlock_neverOverlapsEvenWhenRequestedInsideShortGap`
+- [x] 拖入展开项目盒时盒内任务不再突然放大
+  - 根因：`ProjectBoxView` 的 `dropTargetScale` 是布尔值直接挂 `graphicsLayer(scale=1.03)`，悬停目标切换瞬间整盒含内部任务跳变 1.03×，无过渡
+  - 修复：改为 `animateFloatAsState(target=1.03/1f, spring(0.85/500))`，在 `graphicsLayer {}` 图层阶段读取缩放值（不触发组合/布局），整盒与盒内任务一起平滑放大与回落
+
 ## 本轮交互修正（2026-12-30）
 
 - [x] 日历页现在线盖在任务块之上：现在线与圆点从网格 Canvas 拆出，改为在所有任务块/移动预览之后绘制的覆盖 Canvas（实测 14:23 黑线显示在「深度工作」块上）
