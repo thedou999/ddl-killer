@@ -143,4 +143,32 @@ class CalendarModelTest {
         // if centroid moves to 150 while zooming to 2x, keep focus under it: 400 - 150 = 250
         assertEquals(250f, pinchScrollTargetPx(startScroll, startFocusY, 1f, 2f, 150f), 0.001f)
     }
+
+    @Test fun resolveMoveStart_snapsToNearestAboveOrBelowFreeEdge() {
+        // block 10:00-12:00, moved block 60m
+        val others = listOf(600 to 720)
+        // raw 09:30 overlaps from above → snap to block top: 09:00-10:00
+        assertEquals(540, resolveMoveStart(570, 60, others))
+        // raw 11:30 overlaps near bottom → snap to block bottom: 12:00-13:00
+        assertEquals(720, resolveMoveStart(690, 60, others))
+        // free raw unchanged
+        assertEquals(780, resolveMoveStart(780, 60, others))
+    }
+
+    @Test fun resolveMoveStart_canDragDownPastBlockWhenRoomBelow() {
+        // deep work 14:00-17:00; dragging a 60m block to raw 16:45 must land at 17:00 with room below
+        assertEquals(1020, resolveMoveStart(16 * 60 + 45, 60, listOf(840 to 1020)))
+        // raw 14:30 overlapping deep work top snaps above to 13:00
+        assertEquals(780, resolveMoveStart(14 * 60 + 30, 60, listOf(840 to 1020)))
+    }
+
+    @Test fun resolveMoveStart_resultNeverOverlapsExistingBlocks() {
+        val others = listOf(480 to 540, 600 to 660, 700 to 760, 900 to 1080)
+        val dur = 45
+        for (raw in 0..1440 step 15) {
+            val s = resolveMoveStart(raw, dur, others)
+            val overlaps = others.any { s < it.second && s + dur > it.first }
+            org.junit.Assert.assertFalse("raw=$raw -> $s overlaps", overlaps)
+        }
+    }
 }

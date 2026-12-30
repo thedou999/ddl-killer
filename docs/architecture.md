@@ -55,6 +55,7 @@ ui/AppViewModel.kt            App 级 ViewModel + 持久化协调
 ## 5. 扩展路线
 
 - **FLOW-01 球拖动切页（已实现）**：Shell 双页常驻并排（项目页左/日历页右），`graphicsLayer.translationX` 在图层次读 `FlowController.progress()`；球唯一覆盖层 x=width*progress、gaze 36→-36；`ui/flow/FlowController` 是 FLOW 单一状态源（`FlowPhase.Idle/Dragging/Settling`，统一 tab/flow/dragProgress/navTab/ballExpanded/FlowMotion 配对/落页恢复展开），指针层只采集事件调用它；落页目标由 `FlowModel.resolveTarget`（0.5 阈值 / 600dp/s 轻扫 / 最小 8% 屏宽位移）决定；底栏选中态由 `navTab` 跨 0.5 更新；非当前页 `clearAndSetSemantics {}` 隔离无障碍；展开态横拖与底栏切页都按「收回→落页→重展」处理（`FlowPhase.Settling(reopenExpanded)`）。
+- **日历块拖动（已实现）**：长按点锚点存 `moveStartPage/moveGrabOffset`（页面坐标，滚动不变），落点时间按页面坐标与当前 scroll/hourPx 换算；`BlockMoveGhost` 图层阶段读 `moveTotal` 跟手；占位符 Canvas draw 阶段读 `moveTargetStart`；`moveEdgeDir` 边滚持续重算落点；`resolveMoveStart` 取最近不重叠贴边候选。
 - **CAL-02 时间轴缩放（已实现）**：时间轴内容完整 24h（00:00–24:00），视口显示 14h(1×)↔5h(2.8×) 由 `hourHeightPx(viewportPx, zoom)` 计算；捏合过程不更新布局缩放/ScrollState，冻结内容树（alpha=0），由 `TimelinePinchPreview` 纯绘制 Canvas 读取 `previewZoom/previewScrollPx` 重绘网格/标签/任务块/现在线，文字使用预测量 `TextLayoutResult` 固定字号、块几何随缩放变化（不触发组合/布局）；松手提交 `zoom/bucketZoom` 与 `pendingZoomScrollPx`，布局与滚动就绪后撤预览；`blockBucket(minutes, zoom)` = minutes×zoom 阈值 30/45/60 在松手时切桶。
 - **大列表**：项目页两列改 Lazy，bounds 只跟踪可见项；每帧失效节点数设预算。
 - **持久化（已接入 v1）**：Room schema v1 已导出至 `app/schemas/`；`AppRepository` 负责快照事务读写；UI 瞬态（tab/日期）已存 meta；Room 仪器测试已补（`AppRepositoryInstrumentedTest`）；下一步需要数据库迁移策略与真机 Macrobenchmark/Perfetto 基线。

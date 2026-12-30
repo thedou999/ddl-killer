@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.example.doutodo.data.TaskItem
 import java.time.LocalDate
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** 时间轴完整跨度 00:00–24:00（1440 分钟） */
@@ -101,6 +102,11 @@ class CalendarIx {
     var moveTotal by mutableStateOf(Offset.Zero)
     var moveGrabMin by mutableStateOf(0f)
     var moveTargetStart by mutableStateOf<Int?>(null)
+    /** 拖块：长按点在块内的偏移（px）与长按点页面坐标（px，相对 CalendarScreen 根） */
+    var moveGrabOffset: Offset = Offset.Zero
+    var moveStartPage: Offset = Offset.Zero
+    /** 拖块靠近时间轴上下边缘的自动滚动方向：-1 上 / 0 无 / 1 下 */
+    var moveEdgeDir by mutableIntStateOf(0)
     var resize by mutableStateOf<ResizeSel?>(null)
 
     // 时间轴缩放：zoom 为已提交布局缩放；捏合期间只更新 previewZoom/previewScrollPx 供预览 Canvas 绘制（不触发布局/重组）；
@@ -143,19 +149,29 @@ internal fun findPlacementStart(rawMin: Int, dur: Int, others: List<Pair<Int, In
 internal fun resolvePlacementStart(rawMin: Float, dur: Int, others: List<Pair<Int, Int>>): Int? =
     findPlacementStart(snapNearest15(rawMin), dur, others)
 
-/** 移动吸附：按候选块中心与碰撞块中心上下半区，紧贴吸附到对方下/上（边接边无间隔） */
+/**
+ * 移动落点求解：若 raw 不重叠直接使用；重叠时在「各已有块的上方紧贴 / 下方紧贴」候选中
+ * 选与 raw 最近且不与任何块重叠的位置（等距优先下方）。不再反复跳位，允许贴到任意块上方或下方。
+ */
 internal fun resolveMoveStart(rawMin: Int, dur: Int, others: List<Pair<Int, Int>>): Int {
-    var s = rawMin.coerceIn(WINDOW_START, WINDOW_END - dur)
-    repeat(24) {
-        val hit = others.firstOrNull { s < it.second && s + dur > it.first } ?: return s
-        val below = hit.second
-        val above = hit.first - dur
-        val preferBelow = (s + dur / 2f) >= ((hit.first + hit.second) / 2f)
-        val cand = if (preferBelow) listOf(below, above) else listOf(above, below)
-        val next = cand.firstOrNull { it >= WINDOW_START && it + dur <= WINDOW_END } ?: return s
-        if (next == s) return s
-        s = next
+    val maxStart = WINDOW_END - dur
+    if (maxStart < WINDOW_START) return WINDOW_START
+    val base = rawMin.coerceIn(WINDOW_START, maxStart)
+    fun overlaps(s: Int) = others.any { s < it.second && s + dur > it.first }
+    if (!overlaps(base)) return base
+    val candidates = LinkedHashSet<Int>()
+    for ((a, b) in others) {
+        val above = a - dur
+        val below = b
+        if (above in WINDOW_START..maxStart) candidates.add(above)
+        if (below in WINDOW_START..maxStart) candidates.add(below)
     }
-    return s
+    val valid = candidates.filter { !overlaps(it) }
+    if (valid.isEmpty()) return base
+    return valid.minWithOrNull(
+        compareBy<Int> { abs(it - base) }
+            .thenBy { if (it >= base) 0 else 1 }
+            .thenBy { it }
+    ) ?: base
 }
 

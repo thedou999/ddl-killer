@@ -284,6 +284,12 @@ fun CalendarScreen(state: AppState, ix: CalendarIx, scroll: ScrollState) {
             )
         }
 
+        // 任务块长按拖动：整块跟手拖影（以长按点为轴），时间轴内用双弧线占位符提示落点
+        val ghostBlock = ix.moveBlockId?.let { id -> state.blocksOn(state.selectedDate).firstOrNull { it.id == id } }
+        if (ghostBlock != null) {
+            BlockMoveGhost(state, ix, ghostBlock, fullWidth)
+        }
+
         // 拖入放置浮层：预览双弧线 + 分钟提示 + 拖影
         val dragTask = ix.dragTask
         if (dragTask != null) {
@@ -475,12 +481,13 @@ private fun Timeline(
                         val second = event.changes.firstOrNull { it.id != firstId && it.pressed }
                         if (second != null) {
                             secondId = second.id
-                            if (ix.dragTask != null) return@awaitEachGesture
-                            // 捏合期间清除块的选中/移动/拉伸态，避免与缩放坐标混用
-                            ix.selectedBlockId = null
+                            if (ix.dragTask != null || ix.moveBlockId != null || ix.selectedBlockId != null) {
+                                return@awaitEachGesture
+                            }
                             ix.resize = null
                             ix.moveBlockId = null
                             ix.moveActive = false
+                            ix.moveEdgeDir = 0
                             val p1 = ch1.position
                             val p2 = second.position
                             val startZoom = ix.zoom
@@ -554,6 +561,29 @@ private fun Timeline(
         val pinchActive = ix.pinchPreviewActive
         val fourDpPx = with(density) { 4.dp.toPx() }
         val twoDpPx = with(density) { 2.dp.toPx() }
+        // 根据当前长按锚点页面 Y / 当前滚动 / 当前缩放，重新求合法落点（拖块与自动滚动共用）
+        fun recomputeBlockMoveTarget() {
+            val id = ix.moveBlockId ?: return
+            val moving = state.blocksOn(state.selectedDate).firstOrNull { it.id == id } ?: return
+            val fingerPageY = ix.moveStartPage.y + ix.moveTotal.y
+            val contentTop = ix.viewport.top - scroll.value
+            val fingerMin = WINDOW_START + (fingerPageY - contentTop) / hourPxNow() * 60f
+            val raw = Math.round((fingerMin - ix.moveGrabMin) / 15f) * 15
+            val others = state.blocksOn(state.selectedDate)
+                .filter { it.id != id }
+                .map { it.startMin to (it.startMin + it.minutes) }
+            ix.moveTargetStart = resolveMoveStart(raw, moving.minutes.coerceAtLeast(15), others)
+        }
+        // 拖块靠近时间轴上下边缘时自动滚动（指针不动也持续更新落点）
+        LaunchedEffect(ix.moveEdgeDir, ix.moveBlockId, ix.moveActive) {
+            val id = ix.moveBlockId
+            if (id == null || !ix.moveActive || ix.moveEdgeDir == 0) return@LaunchedEffect
+            while (ix.moveEdgeDir != 0 && ix.moveBlockId == id && ix.moveActive) {
+                scroll.scrollBy(ix.moveEdgeDir * 10f)
+                recomputeBlockMoveTarget()
+                delay(16)
+            }
+        }
         val overlayHourDp = hourHeightPx(viewportHeightPx, bucketZoom) / densityScale
         fun yOverlayDp(min: Float): Float = (min - WINDOW_START) / 60f * overlayHourDp
 
@@ -664,6 +694,7 @@ private fun Timeline(
                             .onGloballyPositioned { if (!FlowMotion.deferGeometryUpdates) ix.blockRoots[block.id] = pageGeometry.local(it) }
                             .pointerInput(block.id, state.selectedDate, placingId) {
                                 if (placingId != null) return@pointerInput
+                                val edgePx = 48.dp.toPx()
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = false)
                                     val phase = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
@@ -681,15 +712,18 @@ private fun Timeline(
                                     if (phase != null || ix.pinching) return@awaitEachGesture
                                     // 长按：静止松开 = 预选（出框与手柄）；移动 = 拖动换位
                                     ix.selectedBlockId = block.id
-                                    ix.moveBlockId = block.id
                                     ix.moveActive = false
-                                    ix.moveStartLocal = down.position
                                     ix.moveTotal = Offset.Zero
                                     ix.moveTargetStart = block.startMin
+                                    ix.moveEdgeDir = 0
                                     val broot0 = ix.blockRoots[block.id] ?: Offset.Zero
+                                    val fingerPage0 = broot0 + down.position
+                                    ix.moveGrabOffset = down.position
+                                    ix.moveStartPage = fingerPage0
                                     val contentTop0 = ix.viewport.top - scroll.value
-                                    val fingerMin0 = WINDOW_START + (broot0.y + down.position.y - contentTop0) / hourPxNow() * 60f
+                                    val fingerMin0 = WINDOW_START + (fingerPage0.y - contentTop0) / hourPxNow() * 60f
                                     ix.moveGrabMin = fingerMin0 - block.startMin
+                                    ix.moveBlockId = block.id
                                     var finished = false
                                     while (!finished) {
                                         val event = awaitPointerEvent()
@@ -707,6 +741,7 @@ private fun Timeline(
                                                 }
                                                 ix.selectedBlockId = null
                                             }
+                                            ix.moveEdgeDir = 0
                                             ix.moveBlockId = null
                                             ix.moveActive = false
                                             ix.moveTargetStart = null
@@ -718,15 +753,14 @@ private fun Timeline(
                                             ch.consume()
                                             if (ix.moveTotal.getDistance() > 3f) ix.moveActive = true
                                             if (ix.moveActive) {
-                                                val broot = ix.blockRoots[block.id] ?: Offset.Zero
-                                                val contentTop = ix.viewport.top - scroll.value
-                                                val fingerY = broot.y + ix.moveStartLocal.y + ix.moveTotal.y
-                                                val fingerMin = WINDOW_START + (fingerY - contentTop) / hourPxNow() * 60f
-                                                val dur = block.minutes.coerceAtLeast(15)
-                                                val raw = Math.round((fingerMin - ix.moveGrabMin) / 15f) * 15
-                                                val others = blocks.filter { it.id != block.id }
-                                                    .map { it.startMin to (it.startMin + it.minutes) }
-                                                ix.moveTargetStart = resolveMoveStart(raw, dur, others)
+                                                recomputeBlockMoveTarget()
+                                                val fingerPage = ix.moveStartPage + ix.moveTotal
+                                                val vp = ix.viewport
+                                                ix.moveEdgeDir = when {
+                                                    fingerPage.y < vp.top + edgePx -> -1
+                                                    fingerPage.y > vp.bottom - edgePx -> 1
+                                                    else -> 0
+                                                }
                                             }
                                         }
                                     }
@@ -734,23 +768,25 @@ private fun Timeline(
                             }
                     )
                 }
-                // 移动中的目标位置预览
+                // 任务块拖动落点占位符：只画左上/右下两段圆角弧线（无填充无直边），实时随 moveTargetStart 更新
                 val movingBlock = ix.moveBlockId?.let { id -> blocks.firstOrNull { it.id == id } }
-                if (movingBlock != null && ix.moveActive) {
-                    val tgt = ix.moveTargetStart ?: movingBlock.startMin
-                    CalBlockView(
-                        movingBlock.copy(startMin = tgt),
-                        bucket = blockBucket(movingBlock.minutes, bucketZoom),
-                        modifier = Modifier
-                            .offset { IntOffset(0, (yPxNow(tgt.toFloat()) + twoDpPx).roundToInt()) }
-                            .fillMaxWidth()
-                            .then(Modifier.animatedHorizontalPadding(start = { blockX }, end = { 8.dp + PanelSpec.Width * progress().coerceIn(0f, 1f) }))
-                            .dynamicHeightPx {
-                                ((movingBlock.minutes / 60f * hourPxNow()) - fourDpPx).roundToInt()
-                                    .coerceAtLeast(twoDpPx.roundToInt())
-                            }
-                            .graphicsLayer(alpha = 0.92f)
-                    )
+                val movingActive = ix.moveActive
+                if (movingBlock != null && movingActive) {
+                    Canvas(Modifier.matchParentSize()) {
+                        val tgt = ix.moveTargetStart ?: return@Canvas
+                        val hourPx = hourPxNow()
+                        val top = (tgt - WINDOW_START) / 60f * hourPx + twoDpPx
+                        val h = (movingBlock.minutes / 60f * hourPx - fourDpPx).coerceAtLeast(twoDpPx)
+                        val x = blockX.toPx()
+                        val endPad = 8.dp.toPx() + PanelSpec.Width.toPx() * progress().coerceIn(0f, 1f)
+                        val contentW = fullWidth.toPx()
+                        val w = (contentW - x - endPad).coerceAtLeast(0f)
+                        val r = 12.dp.toPx()
+                        val col = taskColor(movingBlock.colorIdx)
+                        val stroke = Stroke(2.dp.toPx(), cap = StrokeCap.Round)
+                        drawArc(col, 180f, 90f, false, topLeft = Offset(x, top), size = Size(2 * r, 2 * r), style = stroke)
+                        drawArc(col, 0f, 90f, false, topLeft = Offset(x + w - 2 * r, top + h - 2 * r), size = Size(2 * r, 2 * r), style = stroke)
+                    }
                 }
                 // 预选 / 拉伸预览：延伸区(35%) + 预选框 + 手柄 + 分钟提示
                 val selBlock = ix.selectedBlockId?.let { id -> blocks.firstOrNull { it.id == id } }
@@ -915,6 +951,52 @@ private fun Timeline(
     }
 }
 
+
+/**
+ * 任务块拖动跟手拖影：整块随手指自由移动，保持长按点相对块内的锚点不瞬移；
+ * 时间轴上的实际落点由 Timeline 内的双圆角弧占位符实时表示。
+ */
+@Composable
+private fun BlockMoveGhost(
+    state: AppState,
+    ix: CalendarIx,
+    block: CalBlock,
+    pageWidth: Dp,
+) {
+    val density = LocalDensity.current
+    val hourPx = if (ix.viewport.height > 0f) {
+        hourHeightPx(ix.viewport.height, ix.zoom)
+    } else {
+        with(density) { HOUR_H.toPx() } * ix.zoom
+    }
+    val hourDp = hourPx / density.density
+    val ghostH = ((block.minutes / 60f * hourDp) - 4f).coerceAtLeast(2f).dp
+    val panelInset = if (state.ballExpanded) PanelSpec.Width else 0.dp
+    val ghostW = (pageWidth - 44.dp - 8.dp - panelInset).coerceAtLeast(0.dp)
+    val wPx = with(density) { ghostW.toPx() }
+    val hPx = with(density) { ghostH.toPx() }
+    val originX = if (wPx > 0f) (ix.moveGrabOffset.x / wPx).coerceIn(0f, 1f) else 0f
+    val originY = if (hPx > 0f) (ix.moveGrabOffset.y / hPx).coerceIn(0f, 1f) else 0f
+    CalBlockView(
+        block,
+        bucket = blockBucket(block.minutes, ix.zoom),
+        modifier = Modifier
+            .offset {
+                IntOffset(
+                    (ix.moveStartPage.x + ix.moveTotal.x - ix.moveGrabOffset.x).roundToInt(),
+                    (ix.moveStartPage.y + ix.moveTotal.y - ix.moveGrabOffset.y).roundToInt(),
+                )
+            }
+            .width(ghostW)
+            .height(ghostH)
+            .graphicsLayer {
+                alpha = if (ix.moveActive) 1f else 0f
+                scaleX = 1.05f
+                scaleY = 1.05f
+                transformOrigin = TransformOrigin(originX, originY)
+            }
+    )
+}
 
 private data class PinchBlockTexts(
     val block: CalBlock,
